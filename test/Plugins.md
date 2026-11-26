@@ -37,7 +37,7 @@ files built under `build/debug/src/plugins/`.
 
 **TestSteps:**
 1. Load a plugin with a config query string:
-   `BOAT_NODE_PLUGINS=<plugin>.so?{"iface":"vcan0","key":"value"}`
+   `BOAT_NODE_PLUGINS='<plugin>.so?{"iface":"vcan0","key":"value"}'`
 2. Verify the plugin observed the config (plugin log / behavior bound to `vcan0`)
 
 **Expected:**
@@ -52,7 +52,7 @@ files built under `build/debug/src/plugins/`.
 
 **Preconditions:**
 - The test metadata plugin configured CAN-only, logging every `on_frame`:
-  `BOAT_NODE_PLUGINS=<build>/src/tests/frame_meta_plugin.so?{"out":"/tmp/can_only.log","buses":"can"}`
+  `BOAT_NODE_PLUGINS='<build>/src/tests/frame_meta_plugin.so?{"out":"/tmp/can_only.log","buses":"can"}'`
   (its `declared_buses()` returns `["can"]`; the default would declare both)
 - Gateway with both a CAN and an Ethernet interface
 
@@ -71,7 +71,7 @@ files built under `build/debug/src/plugins/`.
 
 **Preconditions:**
 - The test traffic plugin, publishing a CAN frame from `on_tick`:
-  `BOAT_NODE_PLUGINS=<build>/src/tests/traffic_plugin.so?{"iface":"vcan0","can_id":"0x321","period_ticks":100}`
+  `BOAT_NODE_PLUGINS='<build>/src/tests/traffic_plugin.so?{"iface":"vcan0","can_id":"0x321","period_ticks":100}'`
 
 **TestSteps:**
 1. Load the plugin; watch `candump vcan0`

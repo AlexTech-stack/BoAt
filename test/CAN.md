@@ -94,19 +94,22 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 **TestSets:** [CAN], [Plugins]
 
 **Preconditions:**
-- Gateway running with the test metadata plugin, CAN-only, which logs each
-  `on_frame` call's iface/flags/can_id:
-  `BOAT_NODE_PLUGINS=<build>/src/tests/frame_meta_plugin.so?{"out":"/tmp/can_meta.log","buses":"can"}`
-  (`frame_meta_plugin` is built with the test targets; `"buses":"can"` makes
-  `declared_buses()` return `["can"]`)
+- Gateway running with the test metadata plugin in CAN-only **publish** mode.
+  It logs each `on_frame` call's iface/flags/can_id and also sends one CAN frame
+  every 100 ticks:
+  `BOAT_NODE_PLUGINS='<build>/src/tests/frame_meta_plugin.so?{"out":"/tmp/can_meta.log","buses":"can","iface":"vcan0","publish_id":"0x123","publish_period_ticks":100,"publish_payload":"AABBCCDD"}'`
+  (single-quote the value so the shell keeps the JSON quotes;
+  `frame_meta_plugin` is built with the test targets)
 
 **TestSteps:**
-1. Have the plugin publish one CAN frame on `vcan0`
-2. Inspect the plugin's log for the frame it receives back (its own echo)
+1. Start the gateway as above; wait ≥ 1 s so at least one publish tick fires
+2. Inspect `/tmp/can_meta.log`
 
 **Expected:**
-- The echoed frame carries `BOAT_CAN_FLAG_SELF_SENT` (0x08), allowing the plugin to
-  distinguish its own transmissions from external wire RX
+- A line `can|vcan0|8|291` appears: flags `8` is `BOAT_CAN_FLAG_SELF_SENT`
+  (0x08), `291` is `0x123`. The plugin's own transmitted frame came back through
+  the registry tagged self-sent; an external wire frame would log flags `0`
+- This lets a plugin distinguish its own transmissions from external RX
 
 ---
 

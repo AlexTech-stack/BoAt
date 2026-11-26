@@ -67,10 +67,22 @@ cmake --preset debug && cmake --build --preset debug
 directory**. Start the gateway from `boat-platform/` (as the other test steps
 do), or edit that path for your build preset.
 
+When passing plugin config on the command line, **single-quote the whole
+`BOAT_NODE_PLUGINS` value** so the shell does not strip the JSON quotes:
+
+```bash
+BOAT_NODE_PLUGINS='build/debug/src/tests/frame_meta_plugin.so?{"out":"/tmp/can_meta.log","buses":"can"}'
+```
+
+Without the quotes the shell removes `"`, the plugin receives
+`{out:/tmp/...,buses:can}`, and `initialize()` fails.
+
 - `traffic_plugin` publishes one CAN frame every `period_ticks` (config:
   `iface`, `can_id`, `period_ticks`, `payload`, `bus_type`).
 - `frame_meta_plugin` logs the iface/flags/can_id of every frame it sees;
-  `"buses"` selects what it declares (`"can"`, `"eth"`, or both).
+  `"buses"` selects what it declares (`"can"`, `"eth"`, or both). Setting
+  `publish_id`/`publish_period_ticks` also makes it send a CAN frame on a
+  schedule, so TC_CAN_006 can observe its own SELF_SENT echo.
 - `stale_abi_plugin` reports `BOAT_PLUGIN_ABI_VERSION - 1`.
 
 ## TLS

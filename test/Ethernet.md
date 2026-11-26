@@ -84,7 +84,7 @@ pair `veth0`/`veth1` exists and is up (unless stated otherwise).
 
 **Preconditions:**
 - The test metadata plugin declaring only `eth`, logging received frame flags:
-  `BOAT_NODE_PLUGINS=<build>/src/tests/frame_meta_plugin.so?{"out":"/tmp/eth_meta.log","buses":"eth"}`
+  `BOAT_NODE_PLUGINS='<build>/src/tests/frame_meta_plugin.so?{"out":"/tmp/eth_meta.log","buses":"eth"}'`
 
 **TestSteps:**
 1. Have the plugin publish one Ethernet frame
