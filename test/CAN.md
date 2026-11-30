@@ -174,16 +174,17 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 **TestSets:** [CAN], [Performance]
 
 **Preconditions:**
-- `candump vcan0 | wc -l` prepared to count frames
+- `test/fixtures/scripts/can_burst.py` (1000 frames through `FrameNode`)
+- A wire log to count: `candump vcan0 > /tmp/can_burst.log` running
 
 **TestSteps:**
-1. Send 1000 frames in a tight loop via the Python SDK
-   (`FrameNode.send_can("vcan0", 0x100+i%16, ...)`)
-2. Count frames observed by `candump`
+1. `python3 test/fixtures/scripts/can_burst.py --iface vcan0 --count 1000 --start-id 0x100 & boat frame list-ifaces`
+2. Count the frames in `/tmp/can_burst.log`
 
 **Expected:**
-- All 1000 frames arrive on the bus, no drops, gateway remains responsive
-  (`boat frame list-ifaces` still answers during the burst)
+- The script reports `accepted 1000/1000` and exits 0
+- The candump log contains 1000 frames with IDs `0x100..0x10F` and data `AABBCCDD`
+- `boat frame list-ifaces` still answers during the burst
 
 ---
 

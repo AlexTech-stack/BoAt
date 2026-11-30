@@ -361,6 +361,11 @@ target_link_libraries(
 )
 boat_discover_tests(boat_determinism_replay)
 
+add_executable(boat_unit_raw_socket_open_failure unit/test_raw_socket_open_failure.cpp)
+target_include_directories(boat_unit_raw_socket_open_failure PRIVATE ${CMAKE_SOURCE_DIR}/src/hil)
+target_link_libraries(boat_unit_raw_socket_open_failure PRIVATE boat_hil Catch2::Catch2WithMain)
+boat_discover_tests(boat_unit_raw_socket_open_failure)
+
 add_executable(boat_unit_ethernet_bus_registry unit/test_ethernet_bus_registry.cpp)
 target_include_directories(boat_unit_ethernet_bus_registry PRIVATE ${CMAKE_SOURCE_DIR}/src/hil)
 target_link_libraries(boat_unit_ethernet_bus_registry PRIVATE boat_hil Catch2::Catch2WithMain)

@@ -1,0 +1,72 @@
+campaign: Systemtest_Release_0.2.0
+date: '2026-11-25'
+product_version: 0.2.0
+operator: Alexander Guenther
+results:
+  - id: TC_Gateway_001_start_with_vcan
+    verdict: OK
+  - id: TC_Gateway_002_start_with_multiple_interfaces
+    verdict: OK
+  - id: TC_Gateway_003_driver_selection_physical_vs_virtual
+    verdict: OK
+  - id: TC_Gateway_004_start_with_ethernet_interface
+    verdict: OK
+  - id: TC_Gateway_005_node_plugin_loading_with_json_config
+    verdict: OK
+  - id: TC_Gateway_006_outdated_abi_plugin_rejected
+    verdict: OK
+    notes: '[Gateway]   - plugin ''./build/debug/src/tests/stale_abi_plugin.so'' failed to load: Plugin ABI version mismatch (8 != 9)'
+  - id: TC_Gateway_007_tick_interval_configuration
+    verdict: OK
+  - id: TC_Gateway_008_graceful_shutdown
+    verdict: OK
+  - id: TC_Gateway_009_missing_interface_error
+    verdict: OK
+  - id: TC_Gateway_010_configurable_grpc_port
+    verdict: OK
+  - id: TC_Gateway_011_refuses_duplicate_port_binding
+    verdict: OK
+  - id: TC_Gateway_012_same_port_restart_after_active_connection
+    verdict: OK
+  - id: TC_Gateway_013_effective_config_dump_and_show
+    verdict: OK
+  - id: TC_Gateway_014_tls_and_mtls
+    verdict: OK
+    notes: 'step 5 prints a full traceback around TlsConfigError, boat_cli/main.py constructs BoAtClient outside the top-level grpc.RpcError handler. Functionally correct, but it should print a one-line error and exit 1. '
+  - id: TC_CAN_001_send_frame_cli
+    verdict: OK
+  - id: TC_CAN_002_receive_frame_subscribe
+    verdict: NOK
+    notes: No timestamp, payload not in capital letters
+  - id: TC_CAN_003_send_canfd_frame
+    verdict: OK
+  - id: TC_CAN_004_canfd_length_rounding
+    verdict: OK
+  - id: TC_CAN_005_extended_29bit_id
+    verdict: OK
+  - id: TC_CAN_006_self_sent_loopback_flag
+    verdict: OK
+  - id: TC_CAN_007_multi_bus_isolation
+    verdict: OK
+  - id: TC_CAN_008_list_ifaces
+    verdict: OK
+  - id: TC_CAN_009_pdu_db_oneshot_send
+    verdict: NOK
+    notes: https://github.com/AlexTech-stack/BoAt/issues/119
+  - id: TC_CAN_010_high_rate_burst
+    verdict: OK
+  - id: TC_CAN_011_tx_failure_reported
+    verdict: OK
+  - id: TC_Ethernet_001_send_frame_cli
+    verdict: OK
+  - id: TC_Ethernet_002_subscribe
+    verdict: NOK
+    notes: src/dst MAC is not shown
+  - id: TC_Ethernet_003_mixed_subscribe_can_and_eth
+    verdict: OK
+  - id: TC_Ethernet_004_physical_nic_requires_raw_prefix_and_cap
+    verdict: OK
+  - id: TC_Ethernet_005_self_sent_flag
+    verdict: OK
+  - id: TC_Ethernet_006_tcp_send_unimplemented
+    verdict: NOT_TESTED

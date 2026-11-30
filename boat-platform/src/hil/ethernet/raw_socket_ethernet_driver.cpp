@@ -50,9 +50,11 @@ RawSocketEthernetDriver::RawSocketEthernetDriver(std::string iface)
 
 bool RawSocketEthernetDriver::Open() {
   if (open_.load()) return true;
+  open_errno_ = 0;
 
   sock_ = socket(AF_PACKET, SOCK_RAW, htons(ETH_P_ALL));
   if (sock_ < 0) {
+    open_errno_ = errno;
     std::fprintf(stderr, "[RawSocket] socket() failed for %s: %s\n",
                  iface_.c_str(), std::strerror(errno));
     return false;
@@ -62,6 +64,7 @@ bool RawSocketEthernetDriver::Open() {
   struct ifreq ifr{};
   std::strncpy(ifr.ifr_name, iface_.c_str(), IFNAMSIZ - 1);
   if (ioctl(sock_, SIOCGIFINDEX, &ifr) < 0) {
+    open_errno_ = errno;
     std::fprintf(stderr, "[RawSocket] SIOCGIFINDEX failed for %s: %s\n",
                  iface_.c_str(), std::strerror(errno));
     ::close(sock_); sock_ = -1;
@@ -87,6 +90,7 @@ bool RawSocketEthernetDriver::Open() {
   sll.sll_protocol = htons(ETH_P_ALL);
   sll.sll_ifindex  = if_index_;
   if (bind(sock_, reinterpret_cast<struct sockaddr*>(&sll), sizeof(sll)) < 0) {
+    open_errno_ = errno;
     std::fprintf(stderr, "[RawSocket] bind() failed for %s: %s\n",
                  iface_.c_str(), std::strerror(errno));
     ::close(sock_); sock_ = -1;
@@ -109,6 +113,7 @@ bool RawSocketEthernetDriver::Open() {
   // the caller still needs a bounded result).
   tv.tv_usec = 100000;
   if (setsockopt(sock_, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) < 0) {
+    open_errno_ = errno;
     std::fprintf(stderr, "[RawSocket] SO_SNDTIMEO failed for %s: %s\n",
                  iface_.c_str(), std::strerror(errno));
     ::close(sock_); sock_ = -1;
@@ -117,6 +122,25 @@ bool RawSocketEthernetDriver::Open() {
 
   open_.store(true);
   return true;
+}
+
+std::string DescribeRawOpenFailure(const std::string& iface, int err,
+                                   const std::string& exe_path) {
+  const std::string exe = exe_path.empty() ? "<gateway binary>" : exe_path;
+  if (err == EPERM || err == EACCES) {
+    return "raw Ethernet interface '" + iface + "' needs CAP_NET_RAW (" +
+           std::strerror(err) + "). Grant it to this binary: "
+           "sudo setcap cap_net_raw+ep " + exe +
+           " -- rebuilding the binary drops the capability, so repeat after "
+           "every build (from a build tree: cmake --build --preset <preset> "
+           "--target setcap)";
+  }
+  if (err == ENODEV) {
+    return "raw Ethernet interface '" + iface +
+           "' does not exist (check `ip link show " + iface + "`)";
+  }
+  return "raw Ethernet interface '" + iface + "' failed to open: " +
+         (err != 0 ? std::string(std::strerror(err)) : std::string("unknown error"));
 }
 
 void RawSocketEthernetDriver::Close() {

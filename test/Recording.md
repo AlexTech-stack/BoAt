@@ -4,8 +4,15 @@ System-level tests for trace recording via the CLI (`boat trace start/stop/statu
 and the Recorder web UI (port 8083), across all supported output formats.
 
 Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
-`BOAT_ETH_INTERFACES=veth0`; Recorder UI running (`python3 ui/recorder.py`);
-a traffic generator available (e.g. `cansend` in a loop or a running simulation).
+`BOAT_ETH_INTERFACES=raw:veth0` with `CAP_NET_RAW` (a plain `veth0` entry is the
+UDP-multicast virtual driver and never opens the veth link — see `Ethernet.md`);
+Recorder UI running (`python3 ui/recorder.py`); a traffic generator available
+(e.g. `cansend` in a loop or a running simulation).
+
+"Generate Ethernet traffic" below means, unless a case says otherwise, 10 frames
+injected from outside the gateway onto the veth peer, so the recording captures
+real wire RX rather than only the gateway's own echoes:
+`for i in $(seq 10); do sudo python3 test/fixtures/eth/send_raw_frame.py --iface veth1 --src 02:00:00:00:00:01 --dst 02:00:00:00:00:02 --ethertype 0x88B5 --data DEADBEEF; done`
 
 ---
 
@@ -19,6 +26,7 @@ a traffic generator available (e.g. `cansend` in a loop or a running simulation)
 **TestSteps:**
 1. `boat trace start --format pcapng --buses vcan0 --eth veth0`
 2. Generate CAN traffic (`cansend vcan0 123#AABB` × 20) and Ethernet traffic
+   (10 frames on `veth1`, see top of file)
 3. `boat trace stop`; locate the produced `.pcapng`
 
 **Expected:**

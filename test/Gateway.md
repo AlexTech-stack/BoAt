@@ -67,11 +67,17 @@ driver selection, plugin loading, tick configuration, and shutdown.
 - A veth pair exists (`sudo ip link add veth0 type veth peer name veth1 && sudo ip link set veth0 up && sudo ip link set veth1 up`)
 
 **TestSteps:**
-1. Start the gateway with `BOAT_ETH_INTERFACES=veth0`
+1. Start the gateway with `BOAT_ETH_INTERFACES=raw:veth0` and `CAP_NET_RAW`
+   (`cmake --build --preset <preset> --target setcap`, rerun after every rebuild)
 2. Run `boat frame list-ifaces`
 
 **Expected:**
-- `veth0` is listed as an Ethernet interface
+- Startup log shows `Registered raw Ethernet interface 'veth0'`
+- `veth0` is listed as an Ethernet interface (registered without the `raw:` prefix)
+
+> A plain `veth0` entry would also be listed, but it selects the UDP-multicast
+> virtual driver and never opens the veth link (see `Ethernet.md`) — so it would not
+> prove the gateway can use the interface.
 
 ---
 
@@ -122,12 +128,14 @@ driver selection, plugin loading, tick configuration, and shutdown.
 - Gateway built; `vcan0` up; PDU router plugin available
 
 **TestSteps:**
-1. Start the gateway with `BOAT_NODE_TICK_US=100` and a cyclic PDU route (cycle 10 ms)
-2. Measure the frame cadence on `vcan0` with `candump -t d vcan0`
-3. Repeat with `BOAT_NODE_TICK_MS=1` and with both variables set simultaneously
+1. Start the gateway with `BOAT_NODE_TICK_US=4000`
+2. Create a cyclic PDU route via `boat pdu route --id 0x100 --transport can --iface vcan0 --send-type cyclic --cycle-ms 1` (cycle 1 ms)
+3. Start sending the PDU via `boat pdu send --id 0x100 --data AABBCCDD`
+4. Measure the frame cadence on `vcan0` with `candump -t d vcan0`
+5. Repeat with `BOAT_NODE_TICK_MS=2` and with both variables set simultaneously
 
 **Expected:**
-- Cyclic frames appear at the configured cycle time within tick resolution
+- The tick resolution is the limiting factor in the test. So the messages shall appear
 - When both variables are set, `BOAT_NODE_TICK_US` takes precedence
 
 ---
@@ -209,8 +217,7 @@ driver selection, plugin loading, tick configuration, and shutdown.
 **TestSets:** [Gateway]
 
 **Preconditions:**
-- Gateway built with the `SO_REUSEADDR` fix in `RefuseIfPortInUse()`
-  (`src/gateway/grpc_gateway/main.cpp`)
+- have a client node like: boat-platform/nodes/cyclic_can_sender.py
 
 **TestSteps:**
 1. Start a gateway on a given port; connect a real gRPC client to it (a
@@ -220,17 +227,10 @@ driver selection, plugin loading, tick configuration, and shutdown.
    that port exists
 3. Immediately (no deliberate wait) start a new gateway instance on the
    *identical* port
-4. Repeat TC_Gateway_011's scenario: start a second instance on a port a
-   gateway is genuinely, currently listening on
 
 **Expected:**
 - Step 3: starts and binds immediately -- no "port already in use" refusal,
   despite the `TIME-WAIT` entry from step 2
-- Step 4: still correctly refused -- the fix only relaxes the `TIME-WAIT`
-  case, a genuinely live listener on the port must still block a second
-  instance (regression guard against `TC_Gateway_011` and
-  `backlog/gateway_backlog.md`'s "second gateway silently shares a port"
-  issue coming back)
 
 ---
 

@@ -46,6 +46,7 @@ writers come from `boat-platform/sdk/python`.
 | `dbc/sample.dbc` | Intel + Motorola, mux, `VAL_`, `CM_`, `GenMsgCycleTime`, scaled min/max |
 | `scenarios/` | `example_b.json`, `scenario_traffic.json`, and the two invalid scenarios |
 | `scripts/determinism_probe.py` | seeded signal-event determinism probe |
+| `scripts/can_burst.py` | tight 1000-frame CAN burst via `FrameNode` (TC_CAN_010) |
 | `eth/send_raw_frame.py` | no-scapy raw Ethernet sender |
 | `tls/gen_tls_certs.sh` | generates the throwaway CA / gateway / client certs |
 

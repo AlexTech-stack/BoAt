@@ -98,7 +98,8 @@ bool VirtualEthernetDriver::Open() {
   // directly to gRPC subscribers via EthernetBusRegistry::DispatchRx, so
   // socket loopback is not needed and would cause every sent frame to be
   // double-delivered (once via DispatchRx, once via the rx_thread read-back).
-  // Other processes' sockets on the same host still receive the multicast.
+  // With loopback off, no socket on this host receives it -- not even another
+  // process's; only other machines on the multicast segment do.
   const unsigned char loop = 0;
   setsockopt(sock_, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop));
 

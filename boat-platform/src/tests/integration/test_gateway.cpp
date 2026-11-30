@@ -1420,10 +1420,35 @@ TEST_CASE("Reset rewinds the tick and only one simulation can be active",
     REQUIRE(sim.clock().tick() == 0);
   }
 
+  // A plugin path that does not exist is refused when the scenario is stored,
+  // not at simulation start (scenario validation).
+  {
+    boat::v1::CreateScenarioRequest req;
+    req.mutable_scenario()->set_scenario_id("scn-missing-plugin");
+    req.mutable_scenario()->set_name("scn-missing-plugin");
+    req.mutable_scenario()->set_content(
+        R"({"id":"scn-missing-plugin","name":"scn-missing-plugin","version":"1.0",)"
+        R"("duration_ticks":1000,"seed":9,)"
+        R"("plugins":[{"so_path":"/nonexistent/boat-plugin.so","config_json":"{}"}],)"
+        R"("signals":[],"faults":[]})");
+    boat::v1::ScenarioResponse resp;
+    grpc::ClientContext context;
+    const auto status = scenario_stub->CreateScenario(&context, req, &resp);
+    REQUIRE(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT);
+    REQUIRE(status.error_message().find("plugin not found") != std::string::npos);
+  }
+
   // A failed plugin load must roll the run back to IDLE, not leave a RUNNING
   // simulation with no scheduler and no active id (#69). A retry of a known
-  // good scenario must still work afterwards.
-  create_scenario_with_plugin("scn-bad-plugin", "/nonexistent/boat-plugin.so", 9);
+  // good scenario must still work afterwards. The path must exist to get past
+  // scenario validation, so this is a file that is not a loadable plugin:
+  // dlopen() fails at StartSimulation, which is the path under test.
+  const auto not_a_plugin = temp_dir / "boat_integration_not_a_plugin.so";
+  {
+    std::ofstream out(not_a_plugin, std::ios::binary | std::ios::trunc);
+    out << "not an ELF shared object\n";
+  }
+  create_scenario_with_plugin("scn-bad-plugin", not_a_plugin.string(), 9);
   const auto bad_sim = create_sim("scn-bad-plugin");
   {
     boat::v1::StartSimulationRequest req;
@@ -1556,6 +1581,7 @@ TEST_CASE("Reset rewinds the tick and only one simulation can be active",
   std::filesystem::remove("boat_config.db");
   std::filesystem::remove(event_db_path);
   std::filesystem::remove(trace_db_path);
+  std::filesystem::remove(not_a_plugin);
 }
 
 TEST_CASE("A slow frame subscriber overflows into dropped-oldest, and metrics say so",

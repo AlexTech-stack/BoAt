@@ -21,6 +21,16 @@ The plugin ABI is versioned separately from the project; see
   `boat scenario validate` now flags duplicate signal ids, faults that target an
   undeclared signal, and plugin `.so` paths that do not exist; a missing required
   field reports `missing required field '<name>'` instead of `map::at`.
+- **A `raw:` Ethernet interface without `CAP_NET_RAW` says how to fix it.** Startup used
+  to print only "check permissions / interface name"; it now names `CAP_NET_RAW`, prints
+  the exact `sudo setcap cap_net_raw+ep <path>` for the running binary, and warns that a
+  rebuild drops the capability. A missing interface (`ENODEV`) is reported as such.
+
+### Added
+
+- Opt-in `setcap` build target (`cmake --build --preset <preset> --target setcap`) that
+  grants `CAP_NET_RAW` to the built gateway. It is not part of the default build, so a
+  normal build never prompts for sudo.
 
 ### Changed — system-test suite
 
@@ -28,6 +38,10 @@ The plugin ABI is versioned separately from the project; see
   `TC_PDU_010` is now an E2E *metadata* round-trip (runtime E2E is tracked in
   `backlog/pdu_e2e.md`); `TC_Simulation_006/007` now exercise the real determinism
   guarantee over seeded signal events.
+- The Ethernet, Replay, Recording and Gateway sets now start the gateway with
+  `BOAT_ETH_INTERFACES=raw:veth0`. A bare `veth0` is the UDP-multicast virtual driver and
+  never reaches the veth link, so the cases that watch `tcpdump -i veth1` or inject on
+  `veth1` could not pass.
 - `frame_meta_plugin` takes a `buses` config so a CAN-only instance can prove
   pre-filtered dispatch; `TC_Gateway_006` uses the actual previous-ABI fixture.
 

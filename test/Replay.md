@@ -6,7 +6,9 @@ System-level tests for both replay paths: direct client-paced CAN replay
 filtering, address rewriting, and export.
 
 Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0,vcan1` and
-`BOAT_ETH_INTERFACES=veth0`; CLI installed; fixtures available under
+`BOAT_ETH_INTERFACES=raw:veth0` (with `CAP_NET_RAW`; a plain `veth0` entry is the
+UDP-multicast virtual driver and never reaches the veth link, so `tcpdump -i veth1`
+would see nothing — see `Ethernet.md`); CLI installed; fixtures available under
 `test/fixtures/` (`can/`, `eth/`, `mixed/`).
 
 ---
