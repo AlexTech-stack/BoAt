@@ -89,14 +89,14 @@ driver selection, plugin loading, tick configuration, and shutdown.
 - Gateway and plugins built; `vcan0` up
 
 **TestSteps:**
-1. Start the gateway with
-   `BOAT_NODE_PLUGINS=./build/debug/src/plugins/pdu_router/pdu_router.so,./build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan0"}`
-2. Run `boat plugin list`
+1. From `boat-platform/`:
+   `BOAT_NODE_PLUGINS='build/debug/src/plugins/pdu_router/pdu_router.so,build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan0"}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+2. `boat plugin list`
 
 **Expected:**
-- Both plugins load at startup without error; the JSON config after `?` is applied
-  (CAN-TP bound to `vcan0`)
-- `boat plugin list` shows both plugins as loaded
+- Step 1: `Loaded plugin ...` for both plugins, no error
+- Step 2: both plugins have `scope` `node` and `loaded` `True`; `can_tp.so` has the config
+  `{"iface":"vcan0"}`
 
 ---
 
@@ -105,18 +105,17 @@ driver selection, plugin loading, tick configuration, and shutdown.
 **TestSets:** [Gateway], [Plugins], [Error]
 
 **Preconditions:**
-- A plugin `.so` built against the *previous* plugin ABI. `src/tests/fixtures/
-  stale_abi_plugin.cpp` is exactly that fixture: it reports
-  `BOAT_PLUGIN_ABI_VERSION - 1` (v8 while the host requires v9), built as
-  `build/<preset>/src/tests/stale_abi_plugin.so`
+- `build/debug/src/tests/stale_abi_plugin.so` built (a test plugin that reports the previous plugin
+  ABI, v8 instead of v9)
 
 **TestSteps:**
-1. Start the gateway with `BOAT_NODE_PLUGINS=<build>/src/tests/stale_abi_plugin.so`
+1. From `boat-platform/`:
+   `BOAT_NODE_PLUGINS=build/debug/src/tests/stale_abi_plugin.so ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+2. `boat frame list-ifaces`
 
 **Expected:**
-- The plugin is rejected at load with a clear error message naming the ABI version mismatch
-- The gateway either continues without the plugin or exits with a diagnostic — it must not
-  crash or load the plugin partially
+- Step 1: `Failed to load plugin '...': Plugin ABI version mismatch (8 != 9)`
+- Step 2: the gateway runs without the plugin and answers
 
 ---
 
@@ -125,18 +124,22 @@ driver selection, plugin loading, tick configuration, and shutdown.
 **TestSets:** [Gateway]
 
 **Preconditions:**
-- Gateway built; `vcan0` up; PDU router plugin available
+- `candump -t d vcan0` running (shows the time between two frames)
 
 **TestSteps:**
-1. Start the gateway with `BOAT_NODE_TICK_US=4000`
-2. Create a cyclic PDU route via `boat pdu route --id 0x100 --transport can --iface vcan0 --send-type cyclic --cycle-ms 1` (cycle 1 ms)
-3. Start sending the PDU via `boat pdu send --id 0x100 --data AABBCCDD`
-4. Measure the frame cadence on `vcan0` with `candump -t d vcan0`
-5. Repeat with `BOAT_NODE_TICK_MS=2` and with both variables set simultaneously
+1. Start the gateway with a 4 ms tick (from `boat-platform/`):
+   `BOAT_NODE_TICK_US=4000 BOAT_NODE_PLUGINS=build/debug/src/plugins/pdu_router/pdu_router.so ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+2. Ask for a 1 ms cycle, which is shorter than the tick:
+   `boat pdu route --id 0x100 --transport can --iface vcan0 --send-type cyclic --cycle-ms 1`
+   `boat pdu send --id 0x100 --data AABBCCDD`
+3. Repeat steps 1 and 2 with `BOAT_NODE_TICK_MS=2` instead of `BOAT_NODE_TICK_US=4000`
+4. Repeat them with both variables set
 
 **Expected:**
-- The tick resolution is the limiting factor in the test. So the messages shall appear
-- When both variables are set, `BOAT_NODE_TICK_US` takes precedence
+- The tick is the shortest possible cycle time. `0x100` appears every
+  - step 2: 4 ms
+  - step 3: 2 ms
+  - step 4: 4 ms, because `BOAT_NODE_TICK_US` has priority
 
 ---
 
@@ -232,20 +235,18 @@ driver selection, plugin loading, tick configuration, and shutdown.
 **TestSets:** [Gateway]
 
 **Preconditions:**
-- have a client node like: boat-platform/nodes/cyclic_can_sender.py
+- None
 
 **TestSteps:**
-1. Start a gateway on a given port; connect a real gRPC client to it (a
-   node script works) so the OS has an actual established connection to
-   that port, not just a bare listener
-2. Kill the gateway; confirm via `ss -tan` that a `TIME-WAIT` entry for
-   that port exists
-3. Immediately (no deliberate wait) start a new gateway instance on the
-   *identical* port
+1. Start the gateway and connect a client (both from `boat-platform/`, in two terminals):
+   `BOAT_CAN_INTERFACES=vcan0 ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+   `python3 nodes/cyclic_can_sender.py --iface vcan0`
+2. Kill the gateway: `pkill -9 -x boat_gateway`, then `ss -tan | grep 50051`
+3. Start the gateway again at once
 
 **Expected:**
-- Step 3: starts and binds immediately -- no "port already in use" refusal,
-  despite the `TIME-WAIT` entry from step 2
+- Step 2: the port still has a connection in the state `TIME-WAIT`
+- Step 3: the gateway starts immediately, without "port already in use"
 
 ---
 
@@ -257,7 +258,7 @@ driver selection, plugin loading, tick configuration, and shutdown.
 - vcan0 up; no gateway on port 50061
 
 **TestSteps:**
-1. Start: `BOAT_GRPC_PORT=50061 BOAT_CAN_INTERFACES=vcan0 BOAT_CONFIG_DUMP=/tmp/eff1.json BOAT_NODE_PLUGINS='<build>/pdu_router.so,<build>/can_tp.so?{"iface":"vcan0"}' boat_gateway`
+1. Start: `BOAT_GRPC_PORT=50061 BOAT_CAN_INTERFACES=vcan0 BOAT_CONFIG_DUMP=/tmp/eff1.json BOAT_NODE_PLUGINS='build/debug/src/plugins/pdu_router/pdu_router.so,build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan0"}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 2. `BOAT_HOST=localhost:50061 boat config show -o /tmp/eff2.json`
 3. Stop the gateway, start it again with identical settings, dump to `/tmp/eff3.json`
 4. Restart once more with `BOAT_NODE_TICK_US=abc` (a typo) and dump again
@@ -300,6 +301,6 @@ driver selection, plugin loading, tick configuration, and shutdown.
 - Step 1: starts; no "TLS not configured" warning
 - Steps 2 and 3: refused (`UNAVAILABLE ... Socket closed`), non-zero exit
 - Step 4: interface table printed
-- Step 5: client-side `TlsConfigError` saying the client cert and key must be set together --
+- Step 5: one line that says the client cert and key must be set together, `rc=1`. No traceback and
   no silent fallback to plaintext
 - Step 6: `[tls] BOAT_TLS_CERT and BOAT_TLS_KEY must be set together; refusing to start`, exit 1

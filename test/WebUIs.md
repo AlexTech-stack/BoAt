@@ -103,17 +103,16 @@ via `./start_ui.sh`.
 **TestSets:** [WebUIs]
 
 **Preconditions:**
-- At least one non-interactive node script under `boat-platform/nodes/`
-  (`cyclic_can_sender.py` and `can_request_responder.py`, added specifically
-  to satisfy this precondition -- see `backlog/nodes_backlog.md`)
+- Common preconditions of this TestSet (see top of file); `candump vcan0` running
 
 **TestSteps:**
-1. Open Nodes (8081); start a node; observe its rolling log
-2. Stop the node
+1. Open Nodes (8081), open the log of `cyclic_can_sender` and click Start
+2. After a few seconds click Stop
 
 **Expected:**
-- Node subprocess starts (traffic/log visible), log streams into the UI, stop
-  terminates it and shows the exit code; interactive nodes are marked not runnable
+- Step 1: `0x300` appears once per second. While the node is running, its log shows `sending 0x300 on
+  vcan0 every 1000 ms`
+- Step 2: the frames stop; the log ends with `exited with code 0`
 
 ---
 
@@ -255,16 +254,19 @@ Note: the CAN-TP node and the error cases are covered by TC_WebUIs_015 to TC_Web
 **TestSteps:**
 1. `./start_ui.sh` and `./start_tools.sh`; `ss -ltn` for ports 8080-8089
 2. Restart one service with its bind override, e.g. `BOAT_DASH_BIND=0.0.0.0 python3 ui/dashboard.py`
-3. Request a path outside the allowed roots, e.g. `../../etc/passwd` and `/etc/passwd`, in:
-   the PDU Editor's load and save, the Trace Editor's load/save/export, a launcher or commander
-   PDU-database import, and a Recorder download (also try a sibling such as `traces_evil/x`)
+3. Ask for a file outside the allowed folders:
+   `curl 'localhost:8087/api/db/load?path=/etc/passwd'` (PDU Editor)
+   `curl 'localhost:8089/api/trace/load?path=/etc/passwd'` (Trace Editor)
+   `curl -X POST 'localhost:8086/api/pdu/import?filename=../../etc/passwd'` (Launcher)
+   `curl -X POST 'localhost:8082/api/pdu/import?filename=../../etc/passwd'` (Commander)
+   `curl 'localhost:8083/api/files/..%2F..%2Fetc%2Fpasswd'` (Recorder)
 
 **Expected:**
 - Step 1: every service listens on `127.0.0.1` only (#96)
 - Step 2: that service listens on `0.0.0.0`; the others stay on loopback
-- Step 3: each is rejected with a 4xx and a readable message; nothing outside the config or
-  trace root is read or written. (The Trace and Eth Analyzers are not confined -- they only
-  read, and only files with a trace suffix; they rely on the loopback bind.)
+- Step 3: four times `Path must be inside ...`, from the Recorder `Not Found`; never the content of the
+  file. (For a relative path the two editors ignore the folders and stay in their own one. The
+  analyzers are not limited to a folder, but only read files with a trace suffix.)
 
 ---
 

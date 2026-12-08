@@ -67,8 +67,7 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 **TestSets:** [Replay], [CAN]
 
 **Preconditions:**
-- A trace at least one cyclic message e.g. `test/fixtures/can/recording.blf`
-- observe the message to see its cycle time. e.g candump vcan0 -t d
+- `candump -t d vcan0` running (shows the time between two frames)
 
 **TestSteps:**
 1. Replay with `boat trace replay test/fixtures/can/recording.blf --channel 4 --id 0x040 --buses vcan0 --speed 1.0`
@@ -77,11 +76,8 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 4. Replay with `--speed 0`
 
 **Expected:**
-- compare the observed cycletimes.
-- Step 1: regular cycle time
-- Step 2: half the regular cycletime
-- Step 3: double the regular cycletime
-- Step 4: "as fast as possible" respectively (per-frame gRPC round-trip is the floor for max speed)
+- Time between two frames: step 1 about 250 ms, step 2 125 ms, step 3 500 ms
+- Step 4: as fast as possible, about 1 ms per frame
 
 ---
 
@@ -171,7 +167,9 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 **TestSets:** [Replay]
 
 **Preconditions:**
-- A long trace imported and started (`boat replay start --trace demo --buses vcan0`)
+- Trace `demo` imported (TC_Replay_008); `candump vcan0` running
+- Replay started: `boat replay start --trace demo --buses vcan0`. It takes 10 s, so do the steps
+  quickly
 
 **TestSteps:**
 1. `boat replay pause --replay-id trace:demo` — observe `candump`
@@ -226,16 +224,16 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 **TestSets:** [Replay], [Ethernet]
 
 **Preconditions:**
-- A pcap with (at least) two conversations: 10.10.10.10↔x and 10.10.10.11↔y
+- `sudo tcpdump -i veth1 -n` running. The fixture has 12 packets: 8 between 10.10.10.10 and
+  10.10.10.11, and 4 from 10.10.10.12 to 10.10.10.10
 
 **TestSteps:**
-1. `boat replay import test/fixtures/eth/capture.pcap --trace-id eth2 --ip-map 10.10.10.10=192.168.0.100,10.10.10.11=192.168.0.101 --ip-filter 192.168.0.100`
-2. capture with tcpdump `sudo tcpdump -i veth1 -n -v`
-3. stream via `boat replay stream --trace eth2 --eth-iface veth0`
+1. `boat replay import test/fixtures/eth/capture.pcap --trace-id eth2 --ip-map 10.10.10.10=192.168.0.100,10.10.10.11=192.168.0.101 --ip-filter 192.168.0.101`
+2. `boat replay stream --trace eth2 --eth-iface veth0`
 
 **Expected:**
-- Only packets involving the rewritten 192.168.0.100 are replayed; the mapping table
-  rewrote each conversation to its target; the filter applied AFTER rewriting
+- 8 packets, all between 192.168.0.100 and 192.168.0.101. The 4 packets from 10.10.10.12 are
+  filtered out. The filter uses the new addresses, so it works after the rewriting
 
 ---
 
@@ -244,14 +242,15 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 **TestSets:** [Replay], [Ethernet]
 
 **Preconditions:**
-- `test/fixtures/eth/capture_rich.pcap` (IPv4/IPv6, UDP/ICMP/TCP, several UDP ports incl. 30490)
+- `sudo tcpdump -i veth1 -n` running; the fixture contains IPv4, IPv6, UDP, TCP and ICMP packets
 
 **TestSteps:**
-1. Import with `--ethertype ipv4 --protocol udp --dst-port 30490`, stream, capture
+1. `boat replay import test/fixtures/eth/capture_rich.pcap --trace-id eth3 --ethertype ipv4 --protocol udp --dst-port 30490`
+2. `boat replay stream --trace eth3 --eth-iface veth0`
 
 **Expected:**
-- Only IPv4 UDP packets to port 30490 are replayed; filters apply in the documented
-  order (EtherType → protocol → port → IP rewrite → IP filters)
+- Step 1: 1 frame is imported. The other packet to port 30490 is VLAN-tagged (EtherType `0x8100`)
+- Step 2: `tcpdump` shows one packet from 10.10.10.10 to 10.10.10.11, port 30490
 
 ---
 
@@ -329,15 +328,17 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 **TestSets:** [Replay], [Ethernet]
 
 **Preconditions:**
-- Trace imported with an IP map (TC_Replay_013)
+- `sudo tcpdump -i veth1 -n -e` running (shows the MAC addresses)
+- Trace with an IP map, without a filter:
+  `boat replay import test/fixtures/eth/capture.pcap --trace-id eth4 --ip-map 10.10.10.10=192.168.0.100,10.10.10.11=192.168.0.101`
 
 **TestSteps:**
-1. `boat replay stream --trace eth2 --eth-iface veth0 --mac-map 192.168.0.100=02:de:ad:be:ef:01,192.168.0.101=02:de:ad:be:ef:02`
-2. Capture with `tcpdump -e`
+1. `boat replay stream --trace eth4 --eth-iface veth0 --mac-map 192.168.0.100=02:de:ad:be:ef:01,192.168.0.101=02:de:ad:be:ef:02`
 
 **Expected:**
-- Frames to/from each IP carry the mapped MAC as src/dst respectively
-  (direction-aware); unmapped IPs fall back to auto-detected src / broadcast dst
+- Packets from or to 192.168.0.100 have `02:de:ad:be:ef:01` as source or destination, those of
+  192.168.0.101 `02:de:ad:be:ef:02`
+- The sender 10.10.10.12 is not mapped and keeps the MAC address from the capture
 
 ---
 
@@ -368,9 +369,9 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 - An imported mixed trace at `/tmp/mix1.trace`
 
 **TestSteps:**
-1. `boat replay export /tmp/mix1.trace out.pcapng`
-2. Open `out.pcapng` in Wireshark/`tshark -r out.pcapng`
-3. Re-import: `boat replay import out.pcapng --trace-id mix2`
+1. `boat replay export /tmp/mix1.trace /tmp/out.pcapng`
+2. Open `/tmp/out.pcapng` in Wireshark/`tshark -r /tmp/out.pcapng`
+3. Re-import: `boat replay import /tmp/out.pcapng --trace-id mix2`
 
 **Expected:**
 - Export reports CAN/Ethernet/skipped counts; Wireshark shows a SocketCAN interface
@@ -388,7 +389,7 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
   Editor) alongside CAN frames
 
 **TestSteps:**
-1. `boat replay export test/fixtures/mixed/edited.trace out.pcapng`
+1. `boat replay export test/fixtures/mixed/edited.trace /tmp/out.pcapng`
 
 **Expected:**
 - CAN/Ethernet frames are exported; TCP/PDU frames are skipped and reported in the
@@ -401,15 +402,17 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 **TestSets:** [Replay], [Simulation]
 
 **Preconditions:**
-- A completed simulation whose events are in the event store
+- A simulation that has produced signal values; the probe creates one:
+  `python3 test/fixtures/scripts/determinism_probe.py --seed 1 --ticks 5 --out /tmp/run1.jsonl`
+- Its `<id>` from `boat sim list`; `candump vcan0` running
 
 **TestSteps:**
 1. `boat replay from-events --sim-id <id>`
-2. Repeat with `--signal-id <sig> --tick-min 100 --tick-max 500`
+2. Repeat with `--signal-id vehicle.speed --tick-min 10001 --tick-max 10002`
 
 **Expected:**
-- Recorded events replay onto the bus; the filtered variant replays only the matching
-  signal within the tick window
+- Step 1: 5 frames appear on the bus, one per recorded signal value
+- Step 2: only the 2 frames of this tick range
 
 ---
 
@@ -437,10 +440,10 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 - A truncated/corrupted `.pcapng` (e.g. valid file with the last 3 bytes removed)
 
 **TestSteps:**
-1. `boat replay import test/fixtures/mixed/corrupt.pcapng --trace-id bad`
+1. `boat replay import test/fixtures/mixed/corrupt.pcapng --trace-id bad; echo rc=$?`
 
 **Expected:**
-- A hard, descriptive error (invalid/truncated pcapng) — not a silent partial import
+- One line that says the pcapng file is truncated, `rc=1`, no traceback. Nothing is imported
 
 ---
 
@@ -488,13 +491,13 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 **TestSets:** [Replay]
 
 **Preconditions:**
-- `big_trace` imported (TC_Replay_023); `candump -L vcan0 > dump.txt` running
+- `big_trace` imported (TC_Replay_023); `candump -L vcan0 > /tmp/dump.txt` running
 
 **TestSteps:**
 1. `boat replay start --trace big_trace --buses vcan0` (note the replay_id)
 2. After ~2 s: `boat replay pause --replay-id <id>`; wait 3 s
 3. `boat replay resume --replay-id <id>`; after ~2 s `boat replay stop --replay-id <id>`
-4. In `dump.txt`, count frames in the pause window and the densest 10 ms window after resume
+4. Look at the timestamps in `/tmp/dump.txt`
 
 **Expected:**
 - No frames during the pause (a ~3 s gap in the timestamps)

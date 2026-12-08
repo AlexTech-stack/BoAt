@@ -3,8 +3,8 @@
 System-level tests for PDU routing, transmission schedules, I-PDU groups, and PDU
 database inspection. All routing behavior is provided by the `pdu_router.so` plugin.
 
-Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
-`BOAT_NODE_PLUGINS=<path>/pdu_router.so`; CLI installed.
+Common precondition: gateway running with the plugin (from `boat-platform/`):
+`BOAT_CAN_INTERFACES=vcan0 BOAT_NODE_PLUGINS=build/debug/src/plugins/pdu_router/pdu_router.so ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 
 ---
 
@@ -64,7 +64,8 @@ Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
 **TestSets:** [PDU], [CLI]
 
 **Preconditions:**
-- Cyclic routes for PDUs 0x100 and 0x200 configured
+- Two PDUs sent every 100 ms; `candump vcan0` running:
+  `for i in 0x100 0x200; do boat pdu route --id $i --transport can --iface vcan0 --send-type cyclic --cycle-ms 100; boat pdu send --id $i --data 01; done`
 
 **TestSteps:**
 1. `boat pdu group --id 1 --name "Safety" --pdu 0x100 --pdu 0x200 --disabled`
@@ -82,13 +83,13 @@ Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
 **TestSets:** [PDU], [CLI]
 
 **Preconditions:**
-- A cyclic route active
+- A cyclic route active (TC_PDU_002)
 
 **TestSteps:**
 1. `boat pdu subscribe` in a second shell
 
 **Expected:**
-- Routed PDUs stream to the subscriber with PDU id and payload
+- A new row about every 100 ms with the PDU id `0x00000100` and the payload `AABBCCDD`
 
 ---
 
@@ -124,7 +125,7 @@ Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
 **TestSets:** [PDU], [CLI]
 
 **Preconditions:**
-- At least one PDU database JSON in the config directory
+- A terminal with at least 150 columns, otherwise the signal table is cut off
 
 **TestSteps:**
 1. `boat db list --db boat-platform/config/pdu_db_example.json`
@@ -132,9 +133,9 @@ Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
 3. `boat db signal-routes --db boat-platform/config/pdu_db_example.json`
 
 **Expected:**
-- `list` shows every message in the database; `show` renders the named message with
-  all its signals; `signal-routes` lists the database's signal routing rules
-  (source `DbId.SigId` → destination `DbId.SigId`)
+- Step 1: 5 messages
+- Step 2: the CAN ID `0x7B` and the two signals `Clamp15` and `MotorSpeed`
+- Step 3: `15.2 → 31.1` and `15.1 → 32.1` (message and signal of the source and the destination)
 
 ---
 

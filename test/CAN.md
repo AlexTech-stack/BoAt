@@ -51,7 +51,7 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 1. `boat frame send --bus-type canfd --can-id 0x123 --iface vcan0 --data 00112233445566778899AABBCCDDEEFF`
 
 **Expected:**
-- `candump` shows a CAN FD frame (flags indicate FDF) with a 16-byte payload
+- `candump` shows `123  [16]  00 11 22 ... FF`; two digits in the brackets mean CAN FD
 - Bus type `canfd` implies the FD flag — no separate flag argument needed
 
 ---
@@ -94,22 +94,19 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 **TestSets:** [CAN], [Plugins]
 
 **Preconditions:**
-- Gateway running with the test metadata plugin in CAN-only **publish** mode.
-  It logs each `on_frame` call's iface/flags/can_id and also sends one CAN frame
-  every 100 ticks:
-  `BOAT_NODE_PLUGINS='<build>/src/tests/frame_meta_plugin.so?{"out":"/tmp/can_meta.log","buses":"can","iface":"vcan0","publish_id":"0x123","publish_period_ticks":100,"publish_payload":"AABBCCDD"}'`
-  (single-quote the value so the shell keeps the JSON quotes;
-  `frame_meta_plugin` is built with the test targets)
+- Gateway running with the test plugin `frame_meta_plugin`. It sends `0x123` every 100 ms and logs
+  every frame it receives as `bus|interface|flags|CAN ID` (from `boat-platform/`):
+  `BOAT_NODE_PLUGINS='build/debug/src/tests/frame_meta_plugin.so?{"out":"/tmp/can_meta.log","buses":"can","iface":"vcan0","publish_id":"0x123","publish_period_ticks":100,"publish_payload":"AABBCCDD"}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 
 **TestSteps:**
-1. Start the gateway as above; wait ≥ 1 s so at least one publish tick fires
-2. Inspect `/tmp/can_meta.log`
+1. Send a frame from outside the gateway: `cansend vcan0 124#01`
+2. `sort /tmp/can_meta.log | uniq -c`
 
 **Expected:**
-- A line `can|vcan0|8|291` appears: flags `8` is `BOAT_CAN_FLAG_SELF_SENT`
-  (0x08), `291` is `0x123`. The plugin's own transmitted frame came back through
-  the registry tagged self-sent; an external wire frame would log flags `0`
-- This lets a plugin distinguish its own transmissions from external RX
+- `can|vcan0|8|291`: the plugin's own frame (291 = `0x123`) comes back with flag 8
+  (`BOAT_CAN_FLAG_SELF_SENT`)
+- `can|vcan0|0|292`: the external frame has no such flag. This is how a plugin avoids reacting to
+  its own frames
 
 ---
 
@@ -175,11 +172,11 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 
 **Preconditions:**
 - `test/fixtures/scripts/can_burst.py` (1000 frames through `FrameNode`)
-- A wire log to count: `candump vcan0 > /tmp/can_burst.log` running
+- `candump vcan0 > /tmp/can_burst.log` running
 
 **TestSteps:**
 1. `python3 test/fixtures/scripts/can_burst.py --iface vcan0 --count 1000 --start-id 0x100 & boat frame list-ifaces`
-2. Count the frames in `/tmp/can_burst.log`
+2. Stop `candump`, then `wc -l /tmp/can_burst.log`
 
 **Expected:**
 - The script reports `accepted 1000/1000` and exits 0

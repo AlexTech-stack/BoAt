@@ -19,7 +19,8 @@ built (`cmake --build --preset debug`, giving
 
 **TestSteps:**
 1. `boat scenario create --file test/fixtures/scenarios/scenario_traffic.json`
-2. `boat sim create --scenario scenario_traffic` (note the returned simulation id)
+2. `boat sim create --scenario scenario_traffic`; note the returned simulation id, it is the `<id>`
+   below and in the next cases
 3. `boat sim start <id>`
 4. `boat sim state <id>`
 
@@ -34,7 +35,7 @@ built (`cmake --build --preset debug`, giving
 **TestSets:** [Simulation], [CLI]
 
 **Preconditions:**
-- A running simulation from `scenario_traffic` (its plugin publishes every 100 ticks)
+- The running simulation from TC_Simulation_001; `candump vcan0` running
 
 **TestSteps:**
 1. `boat sim pause <id>` — watch `candump vcan0`
@@ -51,17 +52,15 @@ built (`cmake --build --preset debug`, giving
 **TestSets:** [Simulation], [CLI], [Determinism]
 
 **Preconditions:**
-- A paused simulation from `scenario_traffic` (the plugin's `period_ticks` is 100)
+- The simulation from TC_Simulation_001, paused with `boat sim pause <id>`; `candump vcan0` running
 
 **TestSteps:**
 1. `boat sim step <id> --ticks 500`
-2. Count the frames that appeared during the step (candump timestamped log)
+2. Count the frames that appeared during the step
 
 **Expected:**
-- Exactly the number of frames corresponding to 500 ticks is emitted, then the
-  simulation is paused again — no free-running drift. With `period_ticks: 100`
-  that is `floor((T+500)/100) - floor(T/100)` frames, where `T` is the tick the
-  simulation was paused at (5 or 6 unless `T` is a multiple of 100)
+- The tick is 500 higher, exactly 5 frames appeared (one per 100 ticks), and the simulation is
+  paused again
 
 ---
 
@@ -70,7 +69,7 @@ built (`cmake --build --preset debug`, giving
 **TestSets:** [Simulation], [CLI]
 
 **Preconditions:**
-- A running simulation with simulation-scoped plugins loaded
+- The simulation from TC_Simulation_001 running (`boat sim start <id>`)
 
 **TestSteps:**
 1. `boat sim stop <id>`
@@ -78,8 +77,8 @@ built (`cmake --build --preset debug`, giving
 3. `boat plugin list`
 
 **Expected:**
-- Simulation transitions to STOPPED and disappears from (or is marked stopped in) the list
-- Simulation-scoped plugins are torn down; always-on node plugins remain loaded
+- Steps 1 and 2: the simulation is `STOPPED`
+- Step 3: the row with the scope `sim` is gone; plugins with the scope `node` are still there
 
 ---
 
@@ -88,14 +87,16 @@ built (`cmake --build --preset debug`, giving
 **TestSets:** [Simulation], [CLI]
 
 **Preconditions:**
-- Two simulations created, one running
+- Two simulations created: `boat scenario create --file boat-platform/config/scenarios/example.json`,
+  then twice `boat sim create --scenario example`. One of them started with `boat sim start <id>`
 
 **TestSteps:**
 1. `boat sim list`
 2. `boat sim watch <running-id>` for a few seconds
 
 **Expected:**
-- List shows both simulations with correct states
+- The list shows both ids. Both are `RUNNING`, because the gateway has one live session (see
+  TC_Simulation_011)
 - Watch prints one line about every 100 ms with a rising tick and the state `RUNNING`, until
   interrupted with Ctrl+C (#122)
 
@@ -114,9 +115,9 @@ built (`cmake --build --preset debug`, giving
   every `(tick, name, value)` the gateway emits
 
 **TestSteps:**
-1. `python3 test/fixtures/scripts/determinism_probe.py --seed 1234 --ticks 32 --out run1.jsonl`
-2. Repeat with the same seed: `--out run2.jsonl`
-3. Compare the two recordings
+1. `python3 test/fixtures/scripts/determinism_probe.py --seed 1234 --ticks 32 --out /tmp/run1.jsonl`
+2. Repeat it with `--out /tmp/run2.jsonl`
+3. `cmp /tmp/run1.jsonl /tmp/run2.jsonl && echo identical`
 
 **Expected:**
 - Both runs produce an identical `(tick, name, value)` sequence — the gateway's per-tick
@@ -134,12 +135,12 @@ built (`cmake --build --preset debug`, giving
 - Same gateway, scenario and probe script as TC_Simulation_006
 
 **TestSteps:**
-1. `python3 test/fixtures/scripts/determinism_probe.py --seed 1234 --ticks 32 --out run1.jsonl`
-2. `python3 test/fixtures/scripts/determinism_probe.py --seed 4321 --ticks 32 --out run2.jsonl`
-3. Compare the recordings
+1. `python3 test/fixtures/scripts/determinism_probe.py --seed 1234 --ticks 32 --out /tmp/run1.jsonl`
+2. `python3 test/fixtures/scripts/determinism_probe.py --seed 4321 --ticks 32 --out /tmp/run2.jsonl`
+3. `cmp /tmp/run1.jsonl /tmp/run2.jsonl`
 
 **Expected:**
-- The runs differ (at least one `(tick, value)` pair changes) — sanity check that the
+- `cmp` reports a difference (at least one `(tick, value)` pair changes) — sanity check that the
   seed actually influences the noise stream, guarding against a determinism test that
   passes trivially because nothing is random
 

@@ -33,15 +33,15 @@ Common precondition: CLI installed (`pip install -e ./boat-platform/sdk/python[d
 **TestSets:** [CLI]
 
 **Preconditions:**
-- Gateway running on a non-default address (e.g. second host or port)
+- One gateway, on port 50099: start it with `BOAT_GRPC_PORT=50099`
 
 **TestSteps:**
-1. `boat --host <addr>:50051 frame list-ifaces`
-2. `boat frame list-ifaces` (default localhost) with no local gateway
+1. `boat --host localhost:50099 frame list-ifaces`
+2. `boat frame list-ifaces`
 
 **Expected:**
-- Step 1 talks to the remote gateway; step 2 fails with a connection error —
-  proving the flag routes the connection
+- Step 1: the interface table
+- Step 2: `RPC error [UNAVAILABLE]`, because nothing listens on the default port 50051
 
 ---
 
@@ -102,15 +102,18 @@ Common precondition: CLI installed (`pip install -e ./boat-platform/sdk/python[d
 **TestSets:** [CLI]
 
 **Preconditions:**
-- Gateway running; test environments defined
+- A CAN adapter with `can0` and `can1` connected to each other, both up at 500 kbit/s
+- Recorder running (`python3 ui/recorder.py`): without `--recorder-url` no trace is recorded
 
 **TestSteps:**
 1. `boat test list-environments -p boat-platform/config/tests`
-2. `boat test run boat-platform/config/tests/manifest_can_loopback.json --trace-format pcapng`
+2. `boat test run boat-platform/config/tests/manifest_can_loopback.json --trace-format pcapng --recorder-url http://localhost:8083`
 
 **Expected:**
-- Environments are listed; the run executes, records traces in the requested format,
-  and produces a result report with per-test verdicts
+- Step 1: four environments, among them `can-loopback-routing`
+- Step 2: the runner starts its own gateway and prints `Results: 1/1 passed`. The report
+  (`report.html`, `.json`, `.junit.xml`) is in a new folder below `reports/`, the `.pcapng` with 100
+  frames each from `can0` and `can1` in `traces/`
 
 ---
 

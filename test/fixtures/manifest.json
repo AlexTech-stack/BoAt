@@ -4,7 +4,7 @@
     "frames": 432,
     "channels": [1, 2, 3, 4],
     "notes": "10 s, IDs 0x040/0x0C0 on channel 4, one 29-bit and one CAN-FD frame",
-    "used_by": ["TC_Replay_001", "TC_Replay_002", "TC_Replay_003", "TC_Replay_004", "TC_Replay_008", "TC_Tools_008", "TC_Tools_018"]
+    "used_by": ["TC_Replay_001", "TC_Replay_002", "TC_Replay_003", "TC_Replay_004", "TC_Replay_008", "TC_Tools_001", "TC_Tools_008", "TC_Tools_018"]
   },
   "can/recording_short.blf": {
     "kind": "can-blf",
@@ -36,7 +36,7 @@
     "kind": "ethernet-pcap",
     "packets": 12,
     "notes": "IPv4 UDP only; conversations 10.10.10.10<->.11 and .12<->.10; port 30490",
-    "used_by": ["TC_Replay_006", "TC_Replay_012", "TC_Replay_013", "TC_Replay_016", "TC_Tools_018"]
+    "used_by": ["TC_Replay_006", "TC_Replay_012", "TC_Replay_013", "TC_Replay_016", "TC_Tools_001", "TC_Tools_018"]
   },
   "eth/capture_rich.pcap": {
     "kind": "ethernet-pcap",
@@ -112,7 +112,7 @@
   "scripts/determinism_probe.py": {
     "kind": "script",
     "notes": "seeded signal-event determinism probe",
-    "used_by": ["TC_Simulation_006", "TC_Simulation_007"]
+    "used_by": ["TC_Replay_020", "TC_Simulation_006", "TC_Simulation_007"]
   },
   "eth/send_raw_frame.py": {
     "kind": "script",

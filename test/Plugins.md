@@ -16,19 +16,20 @@ files built under `build/debug/src/plugins/`.
 **TestSets:** [Plugins], [CLI]
 
 **Preconditions:**
-- Common preconditions of this TestSet
-`BOAT_CAN_INTERFACES=vcan0 ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+- Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. `boat plugin register --path <plugin>.so` at runtime (absolute path is required atm)
-2. `boat plugin list`, then `boat plugin info <plugin_id> --scope sim` for it
-   (`plugin_id` is the `.so` path as shown by `list`; runtime registration lands in
-   the sim-scoped manager)
-3. `boat plugin unload <plugin_id> --scope sim`, then `boat plugin list` again
+1. Load a plugin into the running gateway. The path is absolute or relative to the gateway's folder:
+   `boat plugin register --path build/debug/src/plugins/pdu_router/pdu_router.so`
+2. `boat plugin list`
+   `boat plugin info build/debug/src/plugins/pdu_router/pdu_router.so --scope sim`
+3. `boat plugin unload build/debug/src/plugins/pdu_router/pdu_router.so --scope sim`
+   `boat plugin list`
 
 **Expected:**
-- Register loads the plugin (initialize called); list/info show it with its metadata;
-  unload removes it (shutdown called) and it disappears from the list
+- Step 2: the plugin is listed with the scope `sim`: plugins loaded at runtime belong to the
+  simulation, those from `BOAT_NODE_PLUGINS` have the scope `node`
+- Step 3: `unloaded True`, and the list is empty
 
 ---
 
@@ -66,21 +67,18 @@ files built under `build/debug/src/plugins/`.
 **TestSets:** [Plugins], [CAN], [Ethernet]
 
 **Preconditions:**
-- The test metadata plugin configured CAN-only, logging every `on_frame`:
-  `BOAT_NODE_PLUGINS='<build>/src/tests/frame_meta_plugin.so?{"out":"/tmp/can_only.log","buses":"can"}'`
-  (its `declared_buses()` returns `["can"]`; the default would declare both)
-- Gateway with both a CAN and an Ethernet interface
-`BOAT_NODE_PLUGINS='build/debug/src/tests/frame_meta_plugin.so?{"out":"/tmp/can_only.log","buses":"can"}' BOAT_CAN_INTERFACES=vcan0 BOAT_ETH_INTERFACES=raw:veth0 ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+- Gateway with a CAN and an Ethernet interface and the test plugin `frame_meta_plugin`, which here
+  asks for CAN frames only and logs what it receives (from `boat-platform/`):
+  `BOAT_CAN_INTERFACES=vcan0 BOAT_ETH_INTERFACES=raw:veth0 BOAT_NODE_PLUGINS='build/debug/src/tests/frame_meta_plugin.so?{"out":"/tmp/can_only.log","buses":"can"}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 
 **TestSteps:**
-1. Send one CAN frame and one Ethernet frame through the gateway
-  `boat frame send --bus-type can --can-id 0x123 --iface vcan0 --data AABBCCDD`
-  `boat frame send --bus-type ethernet --ethertype 0x0800 --dst-ip 10.0.0.1 --data AABB`
-2. Check cat /tmp/can_only.log
+1. `boat frame send --bus-type can --can-id 0x123 --iface vcan0 --data AABBCCDD`
+   `boat frame send --bus-type ethernet --iface veth0 --ethertype 0x88B5 --data AABB`
+2. `cat /tmp/can_only.log`
 
 **Expected:**
-- The plugin's `on_frame` fires for the CAN frame only — Ethernet is never delivered
-  to a plugin that did not declare `eth` (pre-filtered dispatch, no O(N) fan-out)
+- Only `can|vcan0|8|291`. The gateway does not pass Ethernet frames to a plugin that has not declared
+  `eth`
 
 ---
 

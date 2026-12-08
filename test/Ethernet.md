@@ -24,15 +24,15 @@ still registered as `veth0` (no `raw:` in `--iface`/`--eth-iface`).
 **TestSets:** [Ethernet], [CLI]
 
 **Preconditions:**
-- Running gateway with veth0 interface via:`BOAT_ETH_INTERFACES=raw:veth0 ./build/debug/src/gateway/grpc_gateway/boat_gateway`
-- `tcpdump -i veth1 -x` running (captures what leaves via veth0's peer)
+- `sudo tcpdump -i veth1 -e -x` running: what the gateway sends on `veth0` arrives at `veth1`
 
 **TestSteps:**
-1. `boat frame send --bus-type ethernet --ethertype 0x0800 --dst-ip 10.0.0.1 --data AABB`
+1. `boat frame send --bus-type ethernet --iface veth0 --ethertype 0x88B5 --src-mac 02:00:00:00:00:01 --dst-mac 02:00:00:00:00:02 --data AABB`
 
 **Expected:**
-- CLI reports success
-- `tcpdump` on the peer interface shows the frame with EtherType 0x0800 and the payload
+- `Frame sent: bus_type=ethernet iface=veth0`
+- `tcpdump` shows `02:00:00:00:00:01 > 02:00:00:00:00:02`, EtherType `0x88b5` and the data `aabb`,
+  possibly padded with zeros to the minimum length
 
 ---
 
@@ -79,10 +79,12 @@ still registered as `veth0` (no `raw:` in `--iface`/`--eth-iface`).
 **TestSets:** [Ethernet], [Hardware], [Error]
 
 **Preconditions:**
-- Gateway binary WITHOUT `cap_net_raw`
+- Gateway binary WITHOUT `cap_net_raw`:
+  `sudo setcap -r boat-platform/build/debug/src/gateway/grpc_gateway/boat_gateway`
 
 **TestSteps:**
-1. Start the gateway with `BOAT_ETH_INTERFACES=raw:eth0` (no setcap applied)
+1. Start the gateway with `BOAT_ETH_INTERFACES=raw:eth0` (use the name of your network card, see
+   `ip -br link`; no setcap applied)
 2. Apply `cmake --build --preset <preset> --target setcap` (or the `sudo setcap` line
    printed in step 1) and start again
 
@@ -101,19 +103,18 @@ still registered as `veth0` (no `raw:` in `--iface`/`--eth-iface`).
 **TestSets:** [Ethernet], [Plugins]
 
 **Preconditions:**
-- The test metadata plugin declaring `eth`, logging received frame flags:
-  `BOAT_NODE_PLUGINS='<build>/src/tests/frame_meta_plugin.so?{"out":"/tmp/eth_meta.log","buses":"eth"}'`
+- Gateway running with the test plugin `frame_meta_plugin`, which logs every received frame as
+  `bus|interface|flags` (from `boat-platform/`):
+  `BOAT_ETH_INTERFACES=raw:veth0 BOAT_NODE_PLUGINS='build/debug/src/tests/frame_meta_plugin.so?{"out":"/tmp/eth_meta.log","buses":"eth"}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 
 **TestSteps:**
-1. Have the plugin publish one Ethernet frame
-2. Send eth frame via gateway like:`boat frame send --bus-type ethernet --ethertype 0x0800 --dst-ip 10.0.0.1 --data AABB`
-3. Send eth frame from outside gateway like: `sudo python3 test/fixtures/eth/send_raw_frame.py --iface veth1 --src 02:00:00:00:00:01 --dst 02:00:00:00:00:02 --ethertype 0x88B5 --data DEADBEEF`
-4. Inspect the flags of the echo the plugin receives back via: `cat /tmp/eth_meta.log`
+1. Send through the gateway: `boat frame send --bus-type ethernet --iface veth0 --ethertype 0x88B5 --data AABB`
+2. Send from outside: `sudo python3 test/fixtures/eth/send_raw_frame.py --iface veth1 --src 02:00:00:00:00:01 --dst 02:00:00:00:00:02 --ethertype 0x88B5 --data DEADBEEF`
+3. `cat /tmp/eth_meta.log`
 
 **Expected:**
-- Step 2. Flag shall be 1
-- Step 3. Flag shall be 0
-
+- `eth|veth0|1` for the gateway's own frame (`BOAT_ETH_FLAG_SELF_SENT`), then `eth|veth0|0` for the
+  external one
 
 ---
 
@@ -125,9 +126,9 @@ still registered as `veth0` (no `raw:` in `--iface`/`--eth-iface`).
 - Gateway running
 
 **TestSteps:**
-1. Attempt a raw frame send with bus type TCP via the gRPC `FrameService.SendFrame`
-   (e.g. from the Python SDK)
+1. Send a TCP frame with the Python SDK:
+   `python3 -c "from boat.client import BoAtClient; from boat.v1 import frame_pb2 as f; BoAtClient().frame.SendFrame(f.SendFrameRequest(frame=f.Frame(bus_type=f.Frame.TCP)))"`
 
 **Expected:**
-- The call returns gRPC status `UNIMPLEMENTED` — TCP is driven through the TCP
-  plugin's connection API, not raw frame send
+- The last lines contain `StatusCode.UNIMPLEMENTED` and `TCP is connection-oriented; use the TCP
+  plugin, not FrameService.SendFrame`

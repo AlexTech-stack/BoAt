@@ -8,10 +8,10 @@ except where a test explicitly says otherwise.
 Common precondition: files created with `python3 test/fixtures/make_fixtures.py`, then tools
 running (`./start_tools.sh`, from the repository root).
 
-- The `systemtest_*` files are working copies and appear in the tools' file lists: traces are in
-  `traces/`, PDU databases in `boat-platform/config/`. Nothing has to be copied by hand
+- The `systemtest_*` files are working copies: traces are in `traces/`, PDU databases in
+  `boat-platform/config/`. The PDU Editor and the Trace Editor list them
 - If a case has changed a working copy, run `make_fixtures.py` again to reset it
-- The two analyzers also accept a typed path such as `test/fixtures/eth/capture_rich.pcap`
+- The two analyzers have a path field; type the path as it is written in the test case
 
 ---
 
@@ -23,7 +23,10 @@ running (`./start_tools.sh`, from the repository root).
 - NO gateway running
 
 **TestSteps:**
-1. Open ports 8087-8090; load a file in each tool and run its main analysis/edit action
+1. Trace Analyzer (8088): enter `test/fixtures/can/recording.blf`, "1. Identify Messages"
+2. Eth Analyzer (8090): enter `test/fixtures/eth/capture.pcap`, "1. Analyze"
+3. PDU Editor (8087): load `pdu_db_example.json`, "Validate"
+4. Trace Editor (8089): load `systemtest_edited.trace`
 
 **Expected:**
 - All four tools serve their pages and perform file-based work normally — no
@@ -102,7 +105,7 @@ running (`./start_tools.sh`, from the repository root).
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. In the Trace Analyzer (8088), select `traces/systemtest_analysis.blf` and click
+1. In the Trace Analyzer (8088), enter `traces/systemtest_analysis.blf` and click
    "1. Identify Messages"
 
 **Expected:**
@@ -224,12 +227,14 @@ running (`./start_tools.sh`, from the repository root).
 - `traces/systemtest_edited.trace` reset with `make_fixtures.py` and loaded in the Trace Editor
 
 **TestSteps:**
-1. Insert a new frame after an existing one (clone), give it an out-of-order
-   timestamp; delete a selection of frames; save
+1. Click "Insert After" in the first row, change the timestamp to `99000000` and save the dialog
+2. Tick the last two rows and click "Delete Selected"
+3. Click Save in the toolbar
 
 **Expected:**
-- Insert/delete update the table and indices correctly; save succeeds but surfaces a
-  non-blocking warning about non-monotonic timestamps
+- Step 1: 8 frames; the new one has the index 1 and a copy of the first frame's ID and payload
+- Step 2: 6 frames with the indices 0 to 5
+- Step 3: the file is saved, with a warning that frame 2 is earlier than the frame before it
 
 ---
 
@@ -351,8 +356,12 @@ running (`./start_tools.sh`, from the repository root).
 3. `boat db show --db boat-platform/config/systemtest_pdu_db_sample.json --msg SampleMsg`
 
 **Expected:**
-- Conversion succeeds and passes schema validation; messages/signals/mux/enums/
-  comments/cycle times all mapped per the documented table; editor and CLI can read it
+- Step 1: `Schema validation passed`, 2 messages and 8 signals
+- Step 2: the editor loads and validates it without errors or warnings
+- Step 3 (terminal with at least 170 columns): `OutsideTemp` is Motorola; `MuxState` is marked `MUX`,
+  `SignalA` and `SignalB` belong to the mux values 0 and 1; `FourWheelDrive` has the values `0=Off,
+  1=On`; the cycle time is 100 ms; `VehicleSpeed` has the comment `Vehicle speed from the
+  wheel-speed ECU.`
 
 ---
 
@@ -382,7 +391,7 @@ running (`./start_tools.sh`, from the repository root).
 **Preconditions:**
 - `test/fixtures/dbc/sample.dbc`, which contains the scaled signal
   `SG_ VehicleSpeed : 0|16@1+ (0.01,0) [0|400] "km/h" ECU2` and the offset signal
-  `SG_ OutsideTemp : 16|8@0+ (0.5,-50) [-50|77.5] "degC" ECU2`
+  `SG_ OutsideTemp : 23|8@0+ (0.5,-50) [-50|77.5] "degC" ECU2`
 
 **TestSteps:**
 1. `python3 tools/dbc2boatjson.py boat-platform/config/pdu_db.schema.json test/fixtures/dbc/sample.dbc /tmp/tc_tools_019.json --validate`
