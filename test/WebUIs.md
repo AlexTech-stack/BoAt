@@ -133,7 +133,9 @@ via `./start_ui.sh`.
 **TestSets:** [WebUIs], [PDU]
 
 **Preconditions:**
-- `test/fixtures/pdu_db/pdu_db_mixed_signals.json` loaded in the Commander
+- `systemtest_pdu_db_mixed_signals.json` loaded in the Commander (a working copy of
+  `test/fixtures/pdu_db/pdu_db_mixed_signals.json`, created with
+  `python3 test/fixtures/make_fixtures.py`)
 
 **TestSteps:**
 1. Select a message, set signal values in engineering units, send

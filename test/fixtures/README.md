@@ -4,28 +4,47 @@ Inputs the manual system tests in [`../`](../) refer to: CAN recordings,
 Ethernet captures, mixed pcapng/trace files, PDU databases, DBCs, scenarios,
 and the test-only plugins/scripts they need.
 
-Everything here is synthetic and deterministic. Nothing is a captured
-production trace; the PCAP/PDU/DBC data is generated in
-[`make_fixtures.py`](make_fixtures.py), and the CAN files use python-can.
+Everything here is synthetic and deterministic; nothing is a captured
+production trace. [`make_fixtures.py`](make_fixtures.py) generates the traces and
+captures. The PDU database, the DBC, the scenarios and the scripts are written by
+hand and committed.
 
 `manifest.json` is the machine-readable list: per-file frame counts and the
-`TC_` ids that use it.
+`TC_` ids that use it. `tools/tests/test_fixtures.py` checks that it matches the
+test cases.
 
-## Regenerate
+## Create the files
 
 ```bash
-# everything except the 12.8 MB big.asc
+# create everything, then report what is still missing
 python3 test/fixtures/make_fixtures.py
 
-# also generate big.asc (TC_Replay_023/025)
-python3 test/fixtures/make_fixtures.py --big
-
-# report existing CAN frame counts
+# only report what is missing or was changed by a test
 python3 test/fixtures/make_fixtures.py --check
+
+# after a campaign: remove everything that is not committed
+python3 test/fixtures/make_fixtures.py --clean
 ```
 
-Requires `python-can` (already a CLI/SDK dependency). The pcapng and `.trace`
-writers come from `boat-platform/sdk/python`.
+Requires `python-can` (already a CLI/SDK dependency) and `openssl`. The pcapng and
+`.trace` writers come from `boat-platform/sdk/python`.
+
+## Working copies
+
+The Commander, the Launcher and the PDU Editor only open files in
+`boat-platform/config/`; the Trace Editor only those in `traces/` and `/tmp`. That
+limit is intentional (#96). The script therefore puts copies where the tools look:
+
+| Working copy | Copy of |
+|---|---|
+| `traces/systemtest_analysis.blf` | `can/analysis.blf` |
+| `traces/systemtest_recording.blf` | `can/recording.blf` |
+| `traces/systemtest_edited.trace` | `mixed/edited.trace` |
+| `boat-platform/config/systemtest_pdu_db_mixed_signals.json` | `pdu_db/pdu_db_mixed_signals.json` |
+
+Saving in a tool only changes the copy, and the next run of the script resets it. Both
+places are gitignored. `--clean` removes **every** file there whose name starts with
+`systemtest_`, including what the tests create, so use that prefix only for test files.
 
 ## Layout
 
@@ -33,10 +52,12 @@ writers come from `boat-platform/sdk/python`.
 |---|---|
 | `can/recording.blf` | 432 frames, 4 channels, ~10 s; channel 4 carries `0x040`/`0x0C0`; one 29-bit and one CAN-FD frame |
 | `can/recording_short.blf` | 20 frames, ~1 s (loop test) |
+| `can/analysis.blf` | 906 frames with known contents for the Trace Analyzer: relayed ID, 4-bit and 8-bit counter, E2E profile 1 CRC, two signals, one event-driven ID |
 | `can/small.asc` | 47 frames (TC_Replay_024 trace-id validation) |
-| `can/big.asc` | generated on demand, 200,000 frames (TC_Replay_023/025) |
+| `can/big.asc` | 200,000 frames, 12.8 MB, not committed (TC_Replay_023/025) |
 | `eth/capture.pcap` | IPv4 UDP only, two conversations, ports incl. 30490 (global rewrite / ip-map tests) |
 | `eth/capture_rich.pcap` | IPv4+IPv6, UDP/TCP/ICMPv6, VLAN, DoIP, SOME/IP, AUTOSAR PDU-mux, IPv6 extension header |
+| `eth/capture_autosar.pcap` | 103 IPv6 packets with AUTOSAR PDUs: two cyclic, one event-driven, one routed to a second multicast group |
 | `eth/eth_inject.pcap` | one frame for external injection |
 | `eth/notes.txt` | not a trace (unsupported-suffix error case) |
 | `mixed/mixed.pcapng` | 20 CAN + 10 Ethernet records, one timeline |
@@ -88,14 +109,9 @@ Without the quotes the shell removes `"`, the plugin receives
 
 ## TLS
 
-Certificates are generated, not committed (they expire):
-
-```bash
-./test/fixtures/tls/gen_tls_certs.sh
-# -> test/fixtures/tls/{ca,gw,cl}.pem + .key
-```
-
-Generated certs/keys are gitignored.
+Certificates expire after 2 days, so they are generated and gitignored, not
+committed. `make_fixtures.py` calls `tls/gen_tls_certs.sh` when they are missing or
+about to expire; the result is `test/fixtures/tls/{ca,gw,cl}.pem` and `.key`.
 
 ## Intentional gaps
 

@@ -2,20 +2,27 @@
 # Copyright 2026 Alexander Günther
 # SPDX-License-Identifier: Apache-2.0
 
-"""Deterministically regenerate the system-test binary fixtures.
+"""Create every input file the manual system tests need, where they need it.
 
-Everything here is synthetic, with fixed timestamps and payloads, so the
-committed files and a fresh generation are byte-for-byte reproducible (except
-where python-can's container metadata embeds a wall-clock start time; the
-*frames* are identical and the tests assert counts/IDs/data, not file bytes).
+One run generates the traces (including the 12.8 MB big.asc), creates the TLS
+certificates, and puts *working copies* of some files into the folders the web
+tools are confined to, so nothing has to be copied by hand. Running it again
+resets working copies that a test has changed.
 
-Dependencies: ``python-can`` (already a CLI/SDK dependency) and the repo's own
-``boat.pcapng`` / generated protobuf stubs.
+The hand-written inputs (scenarios, PDU database, DBC, scripts) are committed;
+this script only checks that they are there. ``manifest.json`` lists all files.
+
+The traces are synthetic, with fixed timestamps and payloads, so a new run
+leaves the committed files unchanged. (Another python-can or zlib version may
+pack the .blf files differently; the frames in them stay the same.)
+
+Dependencies: ``python-can`` (already a CLI/SDK dependency), the repo's own
+``boat.pcapng`` / generated protobuf stubs, and ``openssl`` for the certificates.
 
 Usage:
-    python3 test/fixtures/make_fixtures.py            # everything except big.asc
-    python3 test/fixtures/make_fixtures.py --big      # also the 12.8 MB big.asc
-    python3 test/fixtures/make_fixtures.py --check    # report existing file counts
+    python3 test/fixtures/make_fixtures.py            # create everything, then check
+    python3 test/fixtures/make_fixtures.py --check    # only report what is missing
+    python3 test/fixtures/make_fixtures.py --clean    # remove what is not committed
 """
 
 from __future__ import annotations
@@ -23,7 +30,9 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -44,6 +53,30 @@ from boat.v1 import frame_pb2  # noqa: E402
 MAC_A = bytes.fromhex("020000000001")
 MAC_B = bytes.fromhex("020000000002")
 MAC_C = bytes.fromhex("020000000003")
+
+# Commander, Launcher and PDU Editor only open files in boat-platform/config/,
+# the Trace Editor only those in traces/ and /tmp. Symlinks are resolved before
+# that check, so these have to be copies. Both targets are gitignored. The Trace
+# Analyzer names its output after the input, so with the prefix on the two .blf
+# files --clean finds that output as well.
+TRACES_DIR = REPO_ROOT / "traces"
+CONFIG_DIR = REPO_ROOT / "boat-platform" / "config"
+WORK_PREFIX = "systemtest_"
+WORKING_COPIES = {
+    FIXTURES / "can" / "analysis.blf": TRACES_DIR / f"{WORK_PREFIX}analysis.blf",
+    FIXTURES / "can" / "recording.blf": TRACES_DIR / f"{WORK_PREFIX}recording.blf",
+    FIXTURES / "mixed" / "edited.trace": TRACES_DIR / f"{WORK_PREFIX}edited.trace",
+    FIXTURES / "pdu_db" / "pdu_db_mixed_signals.json":
+        CONFIG_DIR / f"{WORK_PREFIX}pdu_db_mixed_signals.json",
+}
+
+TLS_DIR = FIXTURES / "tls"
+TLS_FILES = [TLS_DIR / f"{name}.{ext}" for name in ("ca", "gw", "cl") for ext in ("pem", "key")]
+
+TEST_PLUGINS = [
+    REPO_ROOT / "boat-platform" / "build" / "debug" / "src" / "tests" / f"{name}.so"
+    for name in ("traffic_plugin", "frame_meta_plugin", "stale_abi_plugin")
+]
 
 # ── classic pcap (Ethernet link type) ────────────────────────────────────────
 
@@ -198,7 +231,42 @@ def make_can() -> dict[str, int]:
     return {"recording.blf": len(frames), "recording_short.blf": len(short)}
 
 
-def make_asc(big: bool) -> dict[str, int]:
+def _crc8_p01(data: bytes) -> int:
+    """AUTOSAR E2E profile 1 CRC: polynomial 0x1D, start value and XOR value 0."""
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1D) & 0xFF if crc & 0x80 else crc << 1
+    return crc
+
+
+def make_analysis() -> dict[str, int]:
+    """A trace with known contents for the Trace Analyzer (TC_Tools_005 to 007)."""
+    frames: list[can.Message] = []
+    for i in range(300):
+        ts = i * 0.02
+        # 0x0A0: byte 0 = CRC, byte 1 low nibble = 4-bit counter (0..14), byte 2 =
+        # signal. Sent on channel 1 and relayed to channel 2 after 2 ms.
+        body = bytes([i % 15, i * (300 - i) // 90]) + bytes(5)
+        data = bytes([_crc8_p01(body)]) + body
+        frames.append(_can_message(ts, 1, 0x0A0, data))
+        frames.append(_can_message(ts + 0.002, 2, 0x0A0, data))
+        # 0x0B0: byte 0 = 8-bit counter that wraps from 255 to 0, byte 2 = signal.
+        data = bytes([(200 + i) & 0xFF, 0, (i - 150) ** 2 // 90]) + bytes(5)
+        frames.append(_can_message(ts + 0.005, 1, 0x0B0, data))
+    # 0x1A0: event-driven, irregular gaps.
+    for i, ts in enumerate((0.31, 0.47, 1.9, 2.02, 3.77, 5.1)):
+        frames.append(_can_message(ts, 1, 0x1A0, bytes([i % 2])))
+
+    frames.sort(key=lambda m: m.timestamp)
+    with can.BLFWriter(str(FIXTURES / "can" / "analysis.blf")) as writer:
+        for message in frames:
+            writer.on_message_received(message)
+    return {"analysis.blf": len(frames)}
+
+
+def make_asc() -> dict[str, int]:
     out = FIXTURES / "can"
     out.mkdir(parents=True, exist_ok=True)
     header = (
@@ -217,12 +285,8 @@ def make_asc(big: bool) -> dict[str, int]:
         for i in range(200_000)
     ]
     small_path.write_text(header + "".join(lines[:47]), encoding="utf-8")
-    result = {"small.asc": 47}
-    if big:
-        big_path = out / "big.asc"
-        big_path.write_text(header + "".join(lines), encoding="utf-8")
-        result["big.asc"] = 200_000
-    return result
+    (out / "big.asc").write_text(header + "".join(lines), encoding="utf-8")
+    return {"small.asc": 47, "big.asc": len(lines)}
 
 
 # ── Ethernet fixtures ────────────────────────────────────────────────────────
@@ -315,6 +379,31 @@ def make_eth() -> dict[str, int]:
     return {"capture.pcap": len(ipv4_frames), "capture_rich.pcap": len(rich), "eth_inject.pcap": 1}
 
 
+def make_autosar() -> dict[str, int]:
+    """AUTOSAR PDUs over UDP/IPv6 with a routed duplicate (TC_Tools_015)."""
+
+    def datagram(ts: float, src: str, dst: str, port: int, *pdus: tuple[int, bytes]) -> None:
+        payload = b"".join(struct.pack(">II", hid, len(data)) + data for hid, data in pdus)
+        mac = b"\x33\x33" + ipaddress.IPv6Address(dst).packed[-4:]
+        udp = _udp6(src, dst, port, port, payload)
+        frames.append((ts, _eth(mac, MAC_A, 0x86DD, _ipv6(src, dst, 17, udp))))
+
+    frames: list[tuple[float, bytes]] = []
+    for i in range(50):
+        ts = i * 0.02
+        first = (0x00020001, struct.pack(">Q", i))
+        second = (0x00020002, struct.pack(">I", 1000 + i))
+        datagram(ts, "fd00::10", "ff14::1", 30501, first, second)
+        # A gateway routes the first PDU to another multicast group 10 ms later.
+        datagram(ts + 0.01, "fd00::1", "ff14::2", 30502, first)
+    for i, ts in enumerate((0.105, 0.333, 0.871)):
+        datagram(ts, "fd00::20", "ff14::1", 30503, (0x00020003, bytes([i, 0xFF])))
+
+    frames.sort()
+    _pcap(FIXTURES / "eth" / "capture_autosar.pcap", frames)
+    return {"capture_autosar.pcap": len(frames)}
+
+
 # ── Mixed pcapng + native .trace ─────────────────────────────────────────────
 
 
@@ -363,7 +452,7 @@ def make_mixed() -> dict[str, int]:
         bus_type=frame_pb2.Frame.ETHERNET,
         iface="veth0",
         timestamp_ns=5_000_000,
-        payload=b"\x00" * 18,
+        payload=_ipv4("10.0.0.1", "10.0.0.2", 17, _udp4("10.0.0.1", "10.0.0.2", 40000, 30490, b"request")),
     )
     eth.eth.dst_mac = MAC_B
     eth.eth.src_mac = MAC_A
@@ -374,7 +463,8 @@ def make_mixed() -> dict[str, int]:
     records.append(eth.SerializeToString())
 
     eth2 = frame_pb2.Frame(
-        bus_type=frame_pb2.Frame.ETHERNET, iface="veth0", timestamp_ns=6_000_000, payload=b"\x00" * 18
+        bus_type=frame_pb2.Frame.ETHERNET, iface="veth0", timestamp_ns=6_000_000,
+        payload=_ipv4("10.0.0.2", "10.0.0.1", 17, _udp4("10.0.0.2", "10.0.0.1", 30490, 40000, b"reply")),
     )
     eth2.eth.dst_mac = MAC_C
     eth2.eth.src_mac = MAC_B
@@ -410,38 +500,103 @@ def make_mixed() -> dict[str, int]:
             "edited.trace": len(records)}
 
 
+# ── TLS certificates, working copies ─────────────────────────────────────────
+
+
+def _tls_valid() -> bool:
+    """All certificates exist and stay valid for at least another 12 hours."""
+    if not shutil.which("openssl") or not all(path.is_file() for path in TLS_FILES):
+        return False
+    return all(
+        subprocess.run(["openssl", "x509", "-checkend", "43200", "-noout", "-in", str(path)],
+                       capture_output=True).returncode == 0
+        for path in TLS_FILES if path.suffix == ".pem"
+    )
+
+
+def make_tls() -> None:
+    """Create the certificates unless valid ones exist (a gateway may be using them)."""
+    if shutil.which("openssl") and not _tls_valid():
+        subprocess.run([str(TLS_DIR / "gen_tls_certs.sh")], check=True, stdout=subprocess.DEVNULL)
+
+
+def make_working_copies() -> None:
+    for source, target in WORKING_COPIES.items():
+        if source.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 
-def _existing_counts() -> dict[str, int]:
-    counts: dict[str, int] = {}
-    blf = FIXTURES / "can" / "recording.blf"
-    if blf.is_file():
-        counts[blf.name] = sum(1 for m in can.BLFReader(str(blf)) if hasattr(m, "arbitration_id"))
-    short = FIXTURES / "can" / "recording_short.blf"
-    if short.is_file():
-        counts[short.name] = sum(1 for m in can.BLFReader(str(short)) if hasattr(m, "arbitration_id"))
-    return counts
+def check() -> list[str]:
+    """Return one line per file that is missing or not usable as it is."""
+    problems = []
+    rerun = "run make_fixtures.py again"
+    for name in json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8")):
+        if not (FIXTURES / name).is_file():
+            problems.append(f"missing: test/fixtures/{name} ({rerun} or `git restore` it)")
+    for source, target in WORKING_COPIES.items():
+        name = target.relative_to(REPO_ROOT)
+        if not target.is_file():
+            problems.append(f"missing: {name} ({rerun})")
+        elif source.is_file() and source.read_bytes() != target.read_bytes():
+            problems.append(f"changed by a test: {name} ({rerun} to reset it)")
+    if not _tls_valid():
+        hint = rerun if shutil.which("openssl") else "install openssl"
+        problems.append(f"missing or expired: TLS certificates in test/fixtures/tls/ ({hint})")
+    for path in TEST_PLUGINS:
+        if not path.is_file():
+            problems.append(f"not built: {path.relative_to(REPO_ROOT)} "
+                            "(from boat-platform/: cmake --build --preset debug)")
+    return problems
+
+
+def clean() -> list[Path]:
+    """Remove everything this script or a test created that is not committed."""
+    paths = [FIXTURES / "can" / "big.asc", *TLS_FILES]
+    for folder in (TRACES_DIR, CONFIG_DIR):
+        paths += sorted(folder.glob(f"{WORK_PREFIX}*"))
+    removed = [path for path in paths if path.is_file()]
+    for path in removed:
+        path.unlink()
+    return removed
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--big", action="store_true", help="also generate the 12.8 MB big.asc")
-    parser.add_argument("--check", action="store_true", help="report existing frame counts and exit")
+    parser = argparse.ArgumentParser(
+        description="Create every input file the manual system tests need.")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--check", action="store_true", help="only report what is missing")
+    group.add_argument("--clean", action="store_true",
+                       help="remove big.asc, the TLS certificates and all "
+                            f"{WORK_PREFIX}* files in traces/ and boat-platform/config/")
     args = parser.parse_args()
 
-    if args.check:
-        print(json.dumps(_existing_counts(), indent=2))
+    if args.clean:
+        for path in clean():
+            print("removed", path.relative_to(REPO_ROOT))
         return 0
 
-    counts: dict[str, dict[str, int]] = {}
-    counts["can"] = make_can()
-    counts["asc"] = make_asc(args.big)
-    counts["eth"] = make_eth()
-    counts["mixed"] = make_mixed()
-    print(json.dumps(counts, indent=2))
-    print("fixtures generated under", FIXTURES)
-    return 0
+    if not args.check:
+        counts = {**make_can(), **make_analysis(), **make_asc(), **make_eth(), **make_autosar(),
+                  **make_mixed()}
+        for name, count in counts.items():
+            print(f"{count:>7} frames  {name}")
+        make_tls()
+        make_working_copies()
+        print("\nWorking copies for the web tools:")
+        for target in WORKING_COPIES.values():
+            print("  ", target.relative_to(REPO_ROOT))
+        print()
+
+    problems = check()
+    for problem in problems:
+        print(problem)
+    if not problems:
+        print("All system test files are ready.")
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

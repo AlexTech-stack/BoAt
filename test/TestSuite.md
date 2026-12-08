@@ -47,11 +47,17 @@ These sets exist only as `[tags]` on TestCases defined in the files above:
 
 ## Fixtures
 
-Input files the cases refer to live under [`fixtures/`](fixtures/) — CAN
-recordings, Ethernet captures, mixed pcapng/trace files, PDU databases, DBCs,
-scenarios, and the test-only plugin sources. Regenerate the binary ones with
-`python3 test/fixtures/make_fixtures.py` (add `--big` for the 12.8 MB ASC) and
-build the test plugins with `cmake --build --preset debug`. See
+Run this once before a campaign, from the repository root:
+
+`python3 test/fixtures/make_fixtures.py`
+
+It creates every input file the cases need, puts working copies (`systemtest_*`) where the web
+tools can open them, and reports anything that is still missing, such as test plugins that are not
+built. Run it again to reset working copies a test has changed, or with `--clean` after the
+campaign to remove them.
+
+The files themselves live under [`fixtures/`](fixtures/): CAN recordings, Ethernet captures, mixed
+pcapng/trace files, PDU databases, DBCs and scenarios. See
 [`fixtures/README.md`](fixtures/README.md) and `fixtures/manifest.json`.
 
 ## Recording results

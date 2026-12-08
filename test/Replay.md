@@ -450,9 +450,8 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 
 **Preconditions:**
 - Gateway running with `BOAT_CAN_INTERFACES=vcan0`
-- A large synthetic ASC (200,000 frames at 1 ms, ~12.8 MB), generated with
-  `python3 test/fixtures/make_fixtures.py --big`
-  (`test/fixtures/can/big.asc`; not committed because of its size)`
+- `test/fixtures/can/big.asc` (200,000 frames at 1 ms, ~12.8 MB), created with
+  `python3 test/fixtures/make_fixtures.py`; it is not committed because of its size
 
 **TestSteps:**
 1. `boat replay import test/fixtures/can/big.asc --trace-id big_trace`

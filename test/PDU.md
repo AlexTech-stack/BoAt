@@ -97,11 +97,13 @@ Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
 **TestSets:** [PDU], [WebUIs]
 
 **Preconditions:**
-- `test/fixtures/pdu_db/pdu_db_mixed_signals.json` (a message with Intel and
-  Motorola signals, both factor/offset scaled); Commander UI running (port 8082)
+- Database created with `python3 test/fixtures/make_fixtures.py`. It is a working copy of
+  `test/fixtures/pdu_db/pdu_db_mixed_signals.json` (a message with Intel and Motorola signals,
+  both factor/offset scaled)
+- Commander UI running (port 8082)
 
 **TestSteps:**
-1. In the Commander, load the database, set signal values (e.g. MotorSpeed = 1000),
+1. In the Commander, load `systemtest_pdu_db_mixed_signals.json`, set signal values (e.g. MotorSpeed = 1000),
    and send the message
 2. Decode the on-bus frame manually (or with a DBC-aware tool)
 

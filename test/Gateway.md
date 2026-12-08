@@ -283,18 +283,16 @@ driver selection, plugin loading, tick configuration, and shutdown.
 **TestSets:** [Gateway], [CLI], [Error]
 
 **Preconditions:**
-- A throwaway CA, a gateway cert for `localhost` (SAN `DNS:localhost,IP:127.0.0.1`) and a
-  client cert signed by the same CA, e.g.:
-  `openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=boat-test-ca -keyout ca.key -out ca.pem`,
-  then `openssl req -newkey ... | openssl x509 -req -CA ca.pem -CAkey ca.key ...` for `gw.pem/gw.key`
-  and `cl.pem/cl.key`
+- Certificates created with `python3 test/fixtures/make_fixtures.py` (they expire after 2 days;
+  running it again renews them): a throwaway CA, and a gateway and a client certificate signed by it
+- All commands from `boat-platform/`; in both terminals first run `export T=../test/fixtures/tls`
 
 **TestSteps:**
-1. `BOAT_GRPC_PORT=50062 BOAT_TLS_CERT=gw.pem BOAT_TLS_KEY=gw.key BOAT_TLS_CLIENT_CA=ca.pem boat_gateway`
+1. `BOAT_GRPC_PORT=50062 BOAT_TLS_CERT=$T/gw.pem BOAT_TLS_KEY=$T/gw.key BOAT_TLS_CLIENT_CA=$T/ca.pem ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 2. `export BOAT_HOST=localhost:50062`; `boat frame list-ifaces` (plaintext)
-3. `BOAT_TLS_CA=ca.pem boat frame list-ifaces` (TLS, no client cert)
-4. `BOAT_TLS_CA=ca.pem BOAT_TLS_CLIENT_CERT=cl.pem BOAT_TLS_CLIENT_KEY=cl.key boat frame list-ifaces`
-5. `BOAT_TLS_CA=ca.pem BOAT_TLS_CLIENT_CERT=cl.pem boat frame list-ifaces` (key missing)
+3. `BOAT_TLS_CA=$T/ca.pem boat frame list-ifaces` (TLS, no client cert)
+4. `BOAT_TLS_CA=$T/ca.pem BOAT_TLS_CLIENT_CERT=$T/cl.pem BOAT_TLS_CLIENT_KEY=$T/cl.key boat frame list-ifaces`
+5. `BOAT_TLS_CA=$T/ca.pem BOAT_TLS_CLIENT_CERT=$T/cl.pem boat frame list-ifaces` (key missing)
 6. Start a gateway with only `BOAT_TLS_CERT` set
 
 **Expected:**
