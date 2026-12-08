@@ -1,0 +1,470 @@
+campaign: Systemtest_Release_0.2.0_fix1
+date: '2026-12-08'
+product_version: 0.2.0_fix1
+operator: AlexAgenticCoder
+environment: Ubuntu 26.04 (x86_64), debug build of b6d1679, PCAN-USB Pro FD (can0, can1), no Docker
+results:
+  - id: TC_Gateway_001_start_with_vcan
+    verdict: OK
+  - id: TC_Gateway_002_start_with_multiple_interfaces
+    verdict: OK
+  - id: TC_Gateway_003_driver_selection_physical_vs_virtual
+    verdict: OK
+    notes: can0 = peak_usb (state up), vcan0 = vcan; a frame sent on can0 was received on can1
+  - id: TC_Gateway_004_start_with_ethernet_interface
+    verdict: OK
+  - id: TC_Gateway_005_node_plugin_loading_with_json_config
+    verdict: OK
+    notes: Run with the config in single quotes; as written the shell removes the JSON quotes. TC text corrected
+  - id: TC_Gateway_006_outdated_abi_plugin_rejected
+    verdict: OK
+  - id: TC_Gateway_007_tick_interval_configuration
+    verdict: OK
+    notes: Median gap 4.00 ms (4000 us), 2.00 ms (2 ms), 4.00 ms (both set)
+  - id: TC_Gateway_008_graceful_shutdown
+    verdict: OK
+    notes: Exit after 2.2 s with both clients connected, exit code 0; no 0x456 until the restart; both clients reconnected (#133)
+  - id: TC_Gateway_009_missing_interface_error
+    verdict: OK
+  - id: TC_Gateway_010_configurable_grpc_port
+    verdict: OK
+  - id: TC_Gateway_011_refuses_duplicate_port_binding
+    verdict: OK
+  - id: TC_Gateway_012_same_port_restart_after_active_connection
+    verdict: OK
+  - id: TC_Gateway_013_effective_config_dump_and_show
+    verdict: OK
+    notes: All three dumps byte-identical
+  - id: TC_Gateway_014_tls_and_mtls
+    verdict: NOK
+    notes: '#138: Every step is refused or accepted as expected, but step 5 prints a 38-line Python traceback before the message; [Error] cases must not show one'
+  - id: TC_CAN_001_send_frame_cli
+    verdict: OK
+  - id: TC_CAN_002_receive_frame_subscribe
+    verdict: OK
+  - id: TC_CAN_003_send_canfd_frame
+    verdict: OK
+    notes: 'candump -x: 123 [16]'
+  - id: TC_CAN_004_canfd_length_rounding
+    verdict: OK
+  - id: TC_CAN_005_extended_29bit_id
+    verdict: OK
+  - id: TC_CAN_006_self_sent_loopback_flag
+    verdict: OK
+    notes: can|vcan0|8|291 for the plugin's own frame, flags 0 for an external one
+  - id: TC_CAN_007_multi_bus_isolation
+    verdict: OK
+  - id: TC_CAN_008_list_ifaces
+    verdict: OK
+  - id: TC_CAN_009_pdu_db_oneshot_send
+    verdict: OK
+    notes: 07B#AABBCCDD (#119)
+  - id: TC_CAN_010_high_rate_burst
+    verdict: OK
+  - id: TC_CAN_011_tx_failure_reported
+    verdict: OK
+  - id: TC_Ethernet_001_send_frame_cli
+    verdict: OK
+  - id: TC_Ethernet_002_subscribe
+    verdict: OK
+    notes: Time, both MACs, EtherType and payload are shown (#121)
+  - id: TC_Ethernet_003_mixed_subscribe_can_and_eth
+    verdict: OK
+  - id: TC_Ethernet_004_physical_nic_requires_raw_prefix_and_cap
+    verdict: OK
+    notes: With enp0s31f6
+  - id: TC_Ethernet_005_self_sent_flag
+    verdict: OK
+    notes: Step 1 is not possible (the plugin cannot publish Ethernet frames) and not needed; removed from the TC
+  - id: TC_Ethernet_006_tcp_send_unimplemented
+    verdict: OK
+  - id: TC_Simulation_001_create_and_start
+    verdict: OK
+  - id: TC_Simulation_002_pause_resume
+    verdict: OK
+  - id: TC_Simulation_003_step_exact_ticks
+    verdict: OK
+  - id: TC_Simulation_004_stop_and_cleanup
+    verdict: OK
+  - id: TC_Simulation_005_list_and_watch
+    verdict: OK
+    notes: About 10 updates per second with rising tick (#122)
+  - id: TC_Simulation_006_determinism_same_seed_identical
+    verdict: OK
+  - id: TC_Simulation_007_different_seed_differs
+    verdict: OK
+  - id: TC_Simulation_008_invalid_scenario_error
+    verdict: OK
+  - id: TC_Simulation_009_fault_inject_and_list
+    verdict: OK
+  - id: TC_Simulation_010_fault_inject_validation
+    verdict: OK
+  - id: TC_Simulation_011_one_live_session
+    verdict: OK
+  - id: TC_Simulation_012_reset_rewinds_tick
+    verdict: OK
+  - id: TC_Scenario_001_create_and_get
+    verdict: OK
+  - id: TC_Scenario_002_validate_valid
+    verdict: OK
+  - id: TC_Scenario_003_validate_invalid
+    verdict: OK
+    notes: 'Remark: ''scenario validate'' exits with 0 for an invalid scenario, so a script has to read the table'
+  - id: TC_Scenario_004_delete
+    verdict: OK
+    notes: Also after a gateway restart (#123)
+  - id: TC_Scenario_005_ai_generated_scenario
+    verdict: NOT_TESTED
+    notes: AI cases are skipped in this run
+  - id: TC_Replay_001_direct_can_replay_blf
+    verdict: OK
+  - id: TC_Replay_002_direct_channel_mapping
+    verdict: OK
+  - id: TC_Replay_003_direct_channel_and_id_filter
+    verdict: OK
+  - id: TC_Replay_004_direct_speed_control
+    verdict: OK
+  - id: TC_Replay_005_direct_loop_mode
+    verdict: OK
+  - id: TC_Replay_006_direct_rejects_pcap
+    verdict: OK
+  - id: TC_Replay_007_direct_pcapng_can_extraction
+    verdict: OK
+  - id: TC_Replay_008_import_blf_frame_count
+    verdict: OK
+  - id: TC_Replay_009_server_side_can_stream
+    verdict: OK
+  - id: TC_Replay_010_pause_resume_seek_stop
+    verdict: OK
+  - id: TC_Replay_011_repeat_without_reimport
+    verdict: OK
+    notes: '432 frames on each bus. Finding: after a replay that was stopped early, ''replay stream'' also counts the old replay''s events (694 reported, 432 sent)'
+  - id: TC_Replay_012_eth_pcap_import_global_ip_rewrite
+    verdict: OK
+    notes: All checksums ok, ports and TTL 64 preserved
+  - id: TC_Replay_013_eth_ip_map_and_filter
+    verdict: OK
+    notes: All packets involve 192.168.0.100, so this filter could not exclude anything; TC changed to filter on .101
+  - id: TC_Replay_014_eth_ethertype_protocol_port_filters
+    verdict: OK
+  - id: TC_Replay_015_eth_ipv6_and_icmpv6
+    verdict: OK
+  - id: TC_Replay_016_eth_mac_map_playback_time
+    verdict: OK
+  - id: TC_Replay_017_import_mixed_pcapng
+    verdict: OK
+  - id: TC_Replay_018_export_trace_to_pcapng
+    verdict: OK
+  - id: TC_Replay_019_export_skips_tcp_pdu
+    verdict: OK
+  - id: TC_Replay_020_from_events
+    verdict: NOK
+    notes: '#139: Accepted, but nothing is sent. Simulations never write events to the event store; only replays do, and those records are not replayable either'
+  - id: TC_Replay_021_import_unsupported_format
+    verdict: OK
+  - id: TC_Replay_022_import_corrupt_pcapng
+    verdict: NOK
+    notes: '#138: rc=1 and nothing imported, but ''Truncated pcapng block'' comes after a 50-line Python traceback; [Error] cases must not show one'
+  - id: TC_Replay_023_import_larger_than_4mib
+    verdict: OK
+  - id: TC_Replay_024_trace_id_validation
+    verdict: OK
+  - id: TC_Replay_025_pause_resume_no_burst
+    verdict: OK
+  - id: TC_Replay_026_unknown_ids_clean_error
+    verdict: OK
+  - id: TC_Recording_001_cli_record_pcapng_mixed
+    verdict: OK
+  - id: TC_Recording_002_cli_record_asc
+    verdict: OK
+  - id: TC_Recording_003_cli_record_blf
+    verdict: OK
+    notes: 'FD frame on vcanfd0: with kernel 7 a default vcan has mtu 2060, and cansend then refuses FD frames'
+  - id: TC_Recording_004_cli_record_legacy_pcap_two_files
+    verdict: OK
+  - id: TC_Recording_005_ui_session_lifecycle
+    verdict: OK
+  - id: TC_Recording_006_ui_format_validation
+    verdict: OK
+  - id: TC_Recording_007_signals_sidecar_jsonl
+    verdict: OK
+  - id: TC_Recording_008_record_replay_roundtrip
+    verdict: OK
+  - id: TC_Recording_009_asc_blf_without_python_can
+    verdict: OK
+  - id: TC_PDU_001_route_and_send
+    verdict: OK
+  - id: TC_PDU_002_cyclic_transmission_schedule
+    verdict: OK
+  - id: TC_PDU_003_remove_route_stops_transmission
+    verdict: OK
+  - id: TC_PDU_004_ipdu_group_enable_disable
+    verdict: OK
+  - id: TC_PDU_005_subscribe
+    verdict: OK
+  - id: TC_PDU_006_signal_packing_from_database
+    verdict: OK
+    notes: 'D0 07 8C FC 18 01 FF 00, with Page 0: D0 07 8C FC 18 00 00 00 (#124, #125, #132)'
+  - id: TC_PDU_007_db_inspection_cli
+    verdict: OK
+    notes: The signal table needs a terminal of about 150 columns; --json is ignored by 'boat db' (#119 fixed)
+  - id: TC_PDU_008_grpc_delegation_to_plugin
+    verdict: OK
+  - id: TC_PDU_009_frame_send_pdu_dispatch
+    verdict: OK
+  - id: TC_PDU_010_e2e_metadata_roundtrip
+    verdict: OK
+  - id: TC_CanTp_001_configure_session
+    verdict: OK
+  - id: TC_CanTp_002_single_frame_send
+    verdict: OK
+  - id: TC_CanTp_003_multi_frame_segmentation
+    verdict: OK
+  - id: TC_CanTp_004_always_on_reception
+    verdict: OK
+  - id: TC_CanTp_005_send_without_configuration
+    verdict: OK
+    notes: With two instances loaded (recommended setup) --iface is needed, otherwise the error is about the missing --iface. TC corrected
+  - id: TC_CanTp_006_n_bs_timeout
+    verdict: OK
+  - id: TC_CanTp_007_n_cr_timeout
+    verdict: OK
+  - id: TC_CanTp_008_extended_addressing
+    verdict: OK
+  - id: TC_CanTp_009_mixed_addressing_disambiguation
+    verdict: OK
+  - id: TC_CanTp_010_configure_rejects_ambiguous_target_addr
+    verdict: OK
+  - id: TC_CanTp_011_configure_rejects_busy_session
+    verdict: OK
+  - id: TC_CanTp_012_29bit_normal_fixed_addressing
+    verdict: OK
+  - id: TC_CanTp_013_can_fd_brs
+    verdict: OK
+  - id: TC_CanTp_014_pad_byte_configurable
+    verdict: OK
+  - id: TC_CanTp_015_subscribe_errors
+    verdict: OK
+  - id: TC_CanTp_016_ff_dl_4095_limit
+    verdict: OK
+  - id: TC_CanTp_017_malformed_flow_control
+    verdict: OK
+  - id: TC_Plugins_001_register_list_info_unload
+    verdict: OK
+    notes: A path relative to the gateway's folder works too
+  - id: TC_Plugins_002_json_config_applied
+    verdict: OK
+  - id: TC_Plugins_003_declared_buses_filtering
+    verdict: OK
+  - id: TC_Plugins_004_publish_path_through_frame_sink
+    verdict: OK
+  - id: TC_Plugins_005_dual_manager_independence
+    verdict: OK
+  - id: TC_Plugins_006_replayed_frames_reach_plugins
+    verdict: OK
+  - id: TC_Plugins_007_nonexistent_so_error
+    verdict: OK
+  - id: TC_WebUIs_001_all_uis_reachable
+    verdict: OK
+  - id: TC_WebUIs_002_shared_navigation
+    verdict: OK
+  - id: TC_WebUIs_003_launcher_interface_creation
+    verdict: OK
+  - id: TC_WebUIs_004_launcher_gateway_lifecycle
+    verdict: OK
+  - id: TC_WebUIs_005_dashboard_live_frames
+    verdict: OK
+  - id: TC_WebUIs_006_nodes_start_stop
+    verdict: NOK
+    notes: '#140: Start and stop work, but the node''s own output appears only after the node has stopped. Cause: ui/control_panel.py starts Python without PYTHONUNBUFFERED=1'
+  - id: TC_WebUIs_007_commander_raw_send
+    verdict: OK
+  - id: TC_WebUIs_008_commander_pdu_composed_send
+    verdict: OK
+  - id: TC_WebUIs_009_debug_grpc_inspector
+    verdict: OK
+  - id: TC_WebUIs_010_ui_behavior_gateway_down
+    verdict: OK
+  - id: TC_WebUIs_011_node_gateway_restart_resilience
+    verdict: OK
+  - id: TC_WebUIs_012_plugin_based_nodes
+    verdict: OK
+  - id: TC_WebUIs_013_loopback_bind_by_default
+    verdict: OK
+    notes: An absolute path is rejected with 403. For a relative path the two editors drop the folders and stay in their own folder (no error, nothing outside is touched); TC text corrected
+  - id: TC_WebUIs_014_dashboard_metrics_panel
+    verdict: OK
+  - id: TC_WebUIs_015_can_tp_node_segmentation
+    verdict: OK
+  - id: TC_WebUIs_016_can_tp_node_trigger_length
+    verdict: OK
+  - id: TC_WebUIs_017_plugin_nodes_without_plugin
+    verdict: OK
+  - id: TC_WebUIs_018_plugin_nodes_gateway_restart
+    verdict: OK
+  - id: TC_Tools_001_tools_work_offline
+    verdict: OK
+  - id: TC_Tools_002_tool_navigation_separation
+    verdict: OK
+  - id: TC_Tools_003_pdu_editor_create_validate_save
+    verdict: OK
+    notes: '#129, #130'
+  - id: TC_Tools_004_pdu_editor_schema_violation
+    verdict: OK
+  - id: TC_Tools_005_trace_analyzer_stage1_messages
+    verdict: OK
+    notes: The file is typed into the path field, there is no list; TC text corrected
+  - id: TC_Tools_006_trace_analyzer_counters_and_signals
+    verdict: OK
+  - id: TC_Tools_007_trace_analyzer_pdu_db_export
+    verdict: OK
+  - id: TC_Tools_008_trace_analyzer_convert_to_trace
+    verdict: OK
+  - id: TC_Tools_009_trace_analyzer_pcapng_input
+    verdict: OK
+  - id: TC_Tools_010_trace_editor_load_filter_edit_save
+    verdict: OK
+  - id: TC_Tools_011_trace_editor_insert_delete_warnings
+    verdict: OK
+  - id: TC_Tools_012_trace_editor_export_pcapng
+    verdict: OK
+  - id: TC_Tools_013_trace_editor_push_to_gateway
+    verdict: OK
+  - id: TC_Tools_014_eth_analyzer_full_analysis
+    verdict: OK
+  - id: TC_Tools_015_eth_analyzer_autosar_pdu_stage
+    verdict: OK
+    notes: IPv4 PDUs are found as well (#134)
+  - id: TC_Tools_016_eth_analyzer_csv_export_and_pcapng
+    verdict: OK
+  - id: TC_Tools_017_dbc2boatjson_conversion
+    verdict: NOK
+    notes: '#141: The DBC comments (CM_) are missing in the converted database. Cause: tools/dbc2boatjson.py compares the object type with BO/SG, but the pattern delivers BO_/SG_. Everything else is mapped correctly'
+  - id: TC_Tools_018_analyzer_invalid_input_errors
+    verdict: OK
+  - id: TC_Tools_019_dbc2boatjson_minmax_unscaled
+    verdict: OK
+  - id: TC_CLI_001_help_all_subcommands
+    verdict: OK
+  - id: TC_CLI_002_host_flag
+    verdict: OK
+  - id: TC_CLI_003_json_mode
+    verdict: OK
+  - id: TC_CLI_004_gateway_unreachable_error
+    verdict: OK
+  - id: TC_CLI_005_invalid_argument_handling
+    verdict: OK
+  - id: TC_CLI_006_system_test_runner
+    verdict: OK
+    notes: --trace-format only has an effect together with --recorder-url and a running Recorder; TC corrected. With it, 100 frames each from can0 and can1 in the .pcapng
+  - id: TC_CLI_007_ai_assistants
+    verdict: NOT_TESTED
+    notes: AI cases are skipped in this run
+  - id: TC_CLI_008_boat_host_env_var
+    verdict: OK
+  - id: TC_LauncherAgent_001_create_and_auto_allocate_port
+    verdict: OK
+    notes: '50051 and 50052. Finding: for about 60 s after a gateway with clients was stopped, the agent skips its port (TIME-WAIT counts as used)'
+  - id: TC_LauncherAgent_002_start_independent_instances
+    verdict: OK
+  - id: TC_LauncherAgent_003_rejects_duplicate_explicit_port
+    verdict: OK
+  - id: TC_LauncherAgent_004_delete_refused_while_running
+    verdict: OK
+  - id: TC_LauncherAgent_005_host_info
+    verdict: OK
+  - id: TC_LauncherAgent_006_update_edit_in_place
+    verdict: OK
+  - id: TC_LauncherAgent_007_invocation_independent_paths
+    verdict: OK
+  - id: TC_LauncherAgent_008_discovers_external_gateways
+    verdict: NOK
+    notes: '#136: Works with a gateway binary without file capabilities. After ''setcap cap_net_raw'' (needed for Ethernet), /proc/<pid>/environ belongs to root, so the agent does not list the gateway. Stop by external:<pid> still works'
+  - id: TC_LauncherAgent_009_node_lifecycle
+    verdict: OK
+  - id: TC_LauncherAgent_010_loopback_bind_by_default
+    verdict: OK
+  - id: TC_LauncherAgent_011_adopt_external_gateway
+    verdict: NOK
+    notes: '#136: Works with a gateway binary without file capabilities. After ''setcap cap_net_raw'' (needed for Ethernet), /proc/<pid>/environ belongs to root, so adopting fails with ''gateway process is no longer readable'''
+  - id: TC_LauncherAgent_012_stopped_definitions_persist
+    verdict: NOK
+    notes: '#136: Stored definitions come back correctly (mode 0600, stopped). The gateway started by hand is missing in the list if its binary has the Ethernet capability, see TC_LauncherAgent_008'
+  - id: TC_AdminGui_001_add_host_and_poll
+    verdict: OK
+  - id: TC_AdminGui_002_create_start_stop_via_ui_actions
+    verdict: OK
+  - id: TC_AdminGui_003_delete_refused_while_running
+    verdict: OK
+  - id: TC_AdminGui_004_multi_host_aggregation
+    verdict: OK
+    notes: Two agents on one machine. Each also lists the other one's running gateways as external
+  - id: TC_AdminGui_005_interfaces_and_plugins_columns
+    verdict: OK
+  - id: TC_AdminGui_006_new_instance_dropdown_pickers
+    verdict: OK
+  - id: TC_AdminGui_007_edit_instance
+    verdict: OK
+  - id: TC_AdminGui_008_equivalent_command_line
+    verdict: NOK
+    notes: '#137: The shown command line is not safe for a shell: can_tp.so?{"iface":"vcan0"} is not quoted, so the shell removes the JSON quotes and the plugin gets {iface:vcan0}. Content, Copy and update after an edit are correct'
+  - id: TC_AdminGui_009_paste_command_line_to_fill
+    verdict: NOK
+    notes: '#137: A correctly quoted line is rejected as invalid JSON; only the unquoted form that the GUI itself shows can be pasted, see TC_AdminGui_008'
+  - id: TC_AdminGui_010_managed_column_and_external_guard
+    verdict: NOK
+    notes: '#136: Works with a binary without the Ethernet capability; with it the gateway is not listed, see TC_LauncherAgent_008'
+  - id: TC_AdminGui_011_selection_cleared_when_selected_row_vanishes
+    verdict: OK
+  - id: TC_AdminGui_012_save_and_load_session
+    verdict: OK
+  - id: TC_AdminGui_013_nodes_tab
+    verdict: OK
+  - id: TC_AdminGui_014_node_target_gateway_dropdown_and_paste
+    verdict: OK
+  - id: TC_AdminGui_015_node_target_gateway_spans_all_hosts
+    verdict: OK
+  - id: TC_AdminGui_016_node_dynamic_argument_fields
+    verdict: OK
+  - id: TC_AdminGui_017_plugin_config_schema_fields
+    verdict: OK
+    notes: 'Remark: with the TCP plugin selected the dialog is 1361 pixels high and does not fit on a full HD screen'
+  - id: TC_AdminGui_018_test_runs_tab
+    verdict: NOK
+    notes: '#142: The run works (PASS), but selecting the manifest does not preselect its environment; the field stays on ''(manifest default)''. Cause: the manifest names it relative (env_can_loopback.json), the list contains paths relative to boat-platform/'
+  - id: TC_AdminGui_019_test_run_report_viewer
+    verdict: OK
+  - id: TC_AdminGui_020_interfaces_tab
+    verdict: NOK
+    notes: '#143: A veth pair whose name does not contain ''veth'' (tested: vgui) is listed as ''ether'' and cannot be deleted in the GUI. Everything else is correct, including the CAN FD change on can0'
+  - id: TC_AdminGui_021_dark_theme_sidebar_redesign
+    verdict: OK
+    notes: 'Host management is on the Gateway page again and Settings is empty; TC corrected. Remark: in the New Instance dialog the plugin config field is squeezed to a few pixels'
+  - id: TC_AdminGui_022_can_config_column
+    verdict: OK
+  - id: TC_AdminGui_023_node_tick_fields
+    verdict: OK
+  - id: TC_AdminGui_024_adopt_external_gateway
+    verdict: NOK
+    notes: '#136: Works with a binary without the Ethernet capability; with it the gateway is not listed, see TC_LauncherAgent_011'
+  - id: TC_Release_001_deb_install_and_contents
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; the latest release is v0.1.1
+  - id: TC_Release_002_rpm_install
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; the latest release is v0.1.1
+  - id: TC_Release_003_tarball_on_old_distro
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; the latest release is v0.1.1
+  - id: TC_Release_004_arm64_packages
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; the latest release is v0.1.1, and no arm64 host
+  - id: TC_Release_005_container_image_multiarch
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; the latest release is v0.1.1, and no Docker on this machine
+  - id: TC_Release_006_out_of_tree_plugin_builds_against_package
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; the latest release is v0.1.1
+  - id: TC_Release_007_version_consistency
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; the latest release is v0.1.1
