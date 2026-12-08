@@ -69,6 +69,7 @@ from PySide6.QtWidgets import (
 )
 
 from agent_client import AgentClient, AgentError
+from command_line import format_command_line, parse_command_line
 from host_store import HostStore
 import session
 
@@ -319,35 +320,6 @@ def _format_plugins(inst: dict) -> str:
     return ", ".join(parts) if parts else "—"
 
 
-def _format_command_line(inst: dict) -> str:
-    """The BOAT_* env vars + boat_gateway invocation that reproduces this
-    instance from a shell -- lets a user copy what the admin GUI is doing
-    into a script. Mirrors the env var names/format documented in
-    boat-platform/README.md and AGENTS.md."""
-    parts = []
-    if inst.get("can_ifaces"):
-        parts.append(f"BOAT_CAN_INTERFACES={','.join(inst['can_ifaces'])}")
-    if inst.get("eth_ifaces"):
-        parts.append(f"BOAT_ETH_INTERFACES={','.join(inst['eth_ifaces'])}")
-    parts.append(f"BOAT_GRPC_PORT={inst.get('grpc_port', 50051)}")
-    node_plugins = inst.get("node_plugins") or []
-    if node_plugins:
-        plugin_parts = []
-        for p in node_plugins:
-            cfg = p.get("config") or {}
-            entry = p.get("path", "")
-            if cfg:
-                entry += "?" + json.dumps(cfg, separators=(",", ":"))
-            plugin_parts.append(entry)
-        parts.append(f"BOAT_NODE_PLUGINS={','.join(plugin_parts)}")
-    if inst.get("tick_ms"):
-        parts.append(f"BOAT_NODE_TICK_MS={inst['tick_ms']}")
-    if inst.get("tick_us"):
-        parts.append(f"BOAT_NODE_TICK_US={inst['tick_us']}")
-    parts.append(inst.get("gateway_bin") or "./boat_gateway")
-    return " ".join(parts)
-
-
 def _format_node_script(node: dict) -> str:
     return os.path.basename(node.get("script_path", "")) or "—"
 
@@ -359,7 +331,7 @@ def _format_node_args(node: dict) -> str:
 
 def _format_node_command_line(node: dict) -> str:
     """The BOAT_HOST=... python3 <script> <args> invocation that reproduces
-    this node from a shell -- same idea as _format_command_line() above, for
+    this node from a shell -- same idea as command_line.format_command_line(), for
     the Nodes tab. extra_args goes through shlex.join() (not a plain space
     join) so an arg containing a space round-trips correctly when pasted
     back via _parse_node_command_line()."""
@@ -375,7 +347,7 @@ def _format_node_command_line(node: dict) -> str:
 def _parse_node_command_line(text: str) -> dict:
     """Reverse of _format_node_command_line() -- parse a pasted
     BOAT_HOST=... python3 <script> <args> line back into New/Edit-Node-
-    dialog fields. Uses shlex (not the brace-aware tokenizer above) since
+    dialog fields. Uses shlex (not command_line's brace-aware tokenizer) since
     node extra_args can contain quoted, space-including values and have no
     JSON-with-braces to protect the way gateway plugin configs do."""
     try:
@@ -578,124 +550,6 @@ def _format_test_report_entry(entry: dict) -> str:
         lines.append(f"Also on disk in this folder (agent's host): {', '.join(artifacts)}")
 
     return "\n".join(lines)
-
-
-_KNOWN_ENV_VARS = {
-    "BOAT_CAN_INTERFACES", "BOAT_ETH_INTERFACES", "BOAT_GRPC_PORT",
-    "BOAT_NODE_PLUGINS", "BOAT_NODE_TICK_MS", "BOAT_NODE_TICK_US",
-}
-
-
-def _tokenize_command_line(text: str) -> list:
-    """Split on whitespace, except inside {...} -- a pasted plugin config
-    might have spaces (e.g. {"iface": "vcan0"}) even though this app's own
-    _format_command_line() emits compact JSON without them."""
-    tokens = []
-    depth = 0
-    current: list = []
-    for ch in text:
-        if ch == "{":
-            depth += 1
-            current.append(ch)
-        elif ch == "}":
-            depth = max(0, depth - 1)
-            current.append(ch)
-        elif ch.isspace() and depth == 0:
-            if current:
-                tokens.append("".join(current))
-                current = []
-        else:
-            current.append(ch)
-    if current:
-        tokens.append("".join(current))
-    return tokens
-
-
-def _parse_plugins_value(value: str) -> list:
-    """path?{json},path2?{json2},path3(no config) -- reverse of
-    _format_command_line()'s BOAT_NODE_PLUGINS construction. Splits on
-    commas that are NOT inside a {...} span, since a plugin's own config
-    can contain commas (multiple keys)."""
-    parts = []
-    depth = 0
-    current: list = []
-    for ch in value:
-        if ch == "{":
-            depth += 1
-            current.append(ch)
-        elif ch == "}":
-            depth = max(0, depth - 1)
-            current.append(ch)
-        elif ch == "," and depth == 0:
-            parts.append("".join(current))
-            current = []
-        else:
-            current.append(ch)
-    if current:
-        parts.append("".join(current))
-
-    plugins = []
-    for part in parts:
-        part = part.strip()
-        if not part:
-            continue
-        if "?" in part:
-            path, _, cfg_str = part.partition("?")
-            try:
-                cfg = json.loads(cfg_str)
-            except json.JSONDecodeError as e:
-                raise ValueError(f"invalid plugin config JSON for '{path}': {e}") from e
-            plugins.append({"path": path, "config": cfg})
-        else:
-            plugins.append({"path": part, "config": {}})
-    return plugins
-
-
-def _parse_command_line(text: str) -> dict:
-    """Reverse of _format_command_line() -- parse a pasted
-    BOAT_CAN_INTERFACES=... BOAT_NODE_PLUGINS=... ./boat_gateway line back
-    into New/Edit-Instance-dialog fields. Raises ValueError with a clear
-    message on anything it can't make sense of."""
-    tokens = _tokenize_command_line(text.strip())
-    if not tokens:
-        raise ValueError("empty command line")
-
-    result = {
-        "can_ifaces": [], "eth_ifaces": [], "node_plugins": [],
-        "grpc_port": None, "tick_ms": None, "tick_us": None, "gateway_bin": None,
-    }
-    for tok in tokens:
-        key, sep, value = tok.partition("=")
-        if sep and key in _KNOWN_ENV_VARS:
-            if key == "BOAT_CAN_INTERFACES":
-                result["can_ifaces"] = [s for s in value.split(",") if s]
-            elif key == "BOAT_ETH_INTERFACES":
-                result["eth_ifaces"] = [s for s in value.split(",") if s]
-            elif key == "BOAT_GRPC_PORT":
-                try:
-                    result["grpc_port"] = int(value)
-                except ValueError as e:
-                    raise ValueError(f"BOAT_GRPC_PORT is not a valid integer: '{value}'") from e
-            elif key == "BOAT_NODE_PLUGINS":
-                result["node_plugins"] = _parse_plugins_value(value)
-            elif key == "BOAT_NODE_TICK_MS":
-                result["tick_ms"] = int(value) if value.isdigit() else None
-            elif key == "BOAT_NODE_TICK_US":
-                result["tick_us"] = int(value) if value.isdigit() else None
-            continue
-        if sep:
-            # An unrecognized VAR=value token (some other env var prefix) --
-            # skip it rather than mistaking it for the binary path.
-            continue
-        # First token with no '=' is the gateway binary; anything after is
-        # ignored (trailing args aren't part of this format).
-        result["gateway_bin"] = tok
-        break
-
-    if result["gateway_bin"] is None:
-        raise ValueError("couldn't find the boat_gateway binary path "
-                          "(expected as a token with no '=', e.g. at the end)")
-    return result
 
 
 class PollWorker(QThread):
@@ -1169,7 +1023,7 @@ class NewInstanceDialog(QDialog):
         if not text:
             return
         try:
-            parsed = _parse_command_line(text)
+            parsed = parse_command_line(text)
         except ValueError as e:
             QMessageBox.warning(self, "Parse failed", str(e))
             return
@@ -1409,6 +1263,8 @@ class NewNodeDialog(QDialog):
                 addr_host = urlparse(h["url"]).hostname or h["url"]
                 tag = f"[{h['name']}] "
             for inst in instances:
+                if inst.get("grpc_port") is None:
+                    continue  # discovered, but its configuration is not readable
                 addr = f"{addr_host}:{inst['grpc_port']}"
                 self.target_host_combo.addItem(f"{tag}{inst['name']} — {addr} ({inst['status']})", addr)
         self.target_host_combo.setCurrentText(current)
@@ -2442,7 +2298,7 @@ class MainWindow(QMainWindow):
                 select_row = r
             uptime = f"{inst['uptime_sec']:.0f}s" if inst.get("uptime_sec") is not None else "—"
             values = [
-                host_name, inst["name"], inst["id"], str(inst["grpc_port"]),
+                host_name, inst["name"], inst["id"], str(inst["grpc_port"] or "?"),
                 inst["status"], str(inst["pid"] or "—"),
                 "Yes" if inst.get("managed", True) else "No",
                 _format_interfaces(inst), _format_plugins(inst), uptime,
@@ -2514,7 +2370,7 @@ class MainWindow(QMainWindow):
             return
         host_url, inst_id = self._selected
         inst = self.find_instance(host_url, inst_id)
-        self.cmdline_view.setText(_format_command_line(inst) if inst else "")
+        self.cmdline_view.setText(format_command_line(inst) if inst else "")
 
     def _copy_command_line(self) -> None:
         text = self.cmdline_view.text()
