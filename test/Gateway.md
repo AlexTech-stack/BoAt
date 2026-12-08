@@ -145,15 +145,29 @@ driver selection, plugin loading, tick configuration, and shutdown.
 **TestSets:** [Gateway]
 
 **Preconditions:**
-- Gateway running with one CAN interface and one plugin loaded
+- All commands from `boat-platform/`; `candump vcan0` running in a separate terminal
+- Gateway running with one CAN interface and a plugin that sends ID `0x456` once per second:
+  `BOAT_CAN_INTERFACES=vcan0 BOAT_NODE_PLUGINS='build/debug/src/tests/traffic_plugin.so?{"iface":"vcan0","can_id":"0x456","period_ticks":1000}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 
 **TestSteps:**
-1. Send SIGINT (Ctrl+C) to the gateway process
-2. Restart the gateway with the same configuration
+1. Without any client connected, press Ctrl+C in the gateway terminal, then run `echo $?`
+2. Start the gateway again with the same command
+3. Connect two streaming clients, each in its own terminal, and leave them running:
+   `boat frame subscribe`
+   `python3 nodes/can_request_responder.py --iface vcan0`
+4. Press Ctrl+C in the gateway terminal, then run `echo $?`. Do not touch the clients
+5. Wait 30 s (the time to notice an unintended stop), then start the gateway again
+6. Wait 10 s, then send a request: `cansend vcan0 7E0#01`
 
 **Expected:**
-- Gateway shuts down cleanly (plugins unloaded, no crash, exit code 0 or documented signal exit)
-- Restart succeeds — no leaked sockets ("address already in use") or stale lock files
+- Step 1: the gateway exits within 5 s, exit code 0, no crash; `0x456` stops
+- Step 2: starts normally -- no "address already in use", no stale lock files
+- Step 4: the gateway exits within 5 s with exit code 0, although both clients are still
+  connected; `0x456` stops (#133)
+- Step 5: starts normally; `0x456` is sent once per second, not twice (no old gateway is left
+  running)
+- Step 6: both clients have reconnected by themselves: the node answers on `0x7E8`, and
+  `boat frame subscribe` shows the frames again (#133)
 
 ---
 
