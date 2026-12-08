@@ -54,8 +54,13 @@ VAL_RE = re.compile(
     r"^VAL_ (\w+) (\w+) (.*);"
 )
 
+# Applied to the whole file, not per line: a comment may span several lines and
+# contain \". Every CM_ statement matches, so the other types (BU_ node, EV_
+# variable, or none for the file itself) are recognized and left out.
 CM_RE = re.compile(
-    r'^CM_ (\w+) (\w+)(?: (\w+))? "([^"]*)";'
+    r'^[ \t]*CM_[ \t]+(?:(BO_|SG_|BU_|EV_)\s+(\w+)\s+(?:(\w+)\s+)?)?'
+    r'"((?:[^"\\]|\\.)*)"\s*;',
+    re.MULTILINE | re.DOTALL,
 )
 
 BA_CYCLE_RE = re.compile(
@@ -72,7 +77,7 @@ def parse_dbc(path: str) -> dict:
     """Parse a .dbc file and return a dict of extracted data."""
 
     with open(path) as f:
-        lines = f.readlines()
+        text = f.read()
 
     messages: dict[int, dict] = {}         # address → {name, size, sender, signals, comment}
     signals: dict[int, list[dict]] = {}    # address → [{name, start_bit, size, …}]
@@ -81,9 +86,19 @@ def parse_dbc(path: str) -> dict:
     comments_sig: dict[tuple[int, str], str] = {}  # (address, sig_name) → comment
     cycle_times: dict[int, int] = {}       # address → cycle_ms
 
+    # ── CM_ comments ─────────────────────────────────────────────────────
+    for obj_type, obj_id, sig_name, comment in CM_RE.findall(text):
+        comment = comment.replace('\\"', '"')
+        if obj_type == "BO_":
+            comments_msg[int(obj_id, 0)] = comment
+        elif obj_type == "SG_" and sig_name:
+            comments_sig[(int(obj_id, 0), sig_name)] = comment
+    # Removed, so that no line of a comment is taken for a statement below.
+    text = CM_RE.sub("", text)
+
     cur_addr: Optional[int] = None
 
-    for line in lines:
+    for line in text.splitlines():
         line = line.strip()
         if not line:
             continue
@@ -160,19 +175,6 @@ def parse_dbc(path: str) -> dict:
                 mapping[raw_val] = label
             if mapping:
                 vals[(val_addr, val_sig)] = mapping
-            continue
-
-        # ── CM_ comments ─────────────────────────────────────────────────
-        m = CM_RE.match(line)
-        if m:
-            obj_type = m.group(1)  # "BO", "SG", or "BU"
-            obj_addr = int(m.group(2), 0)
-            obj_name = m.group(3)  # signal name for SG, None for BO
-            comment = m.group(4)
-            if obj_type == "BO":
-                comments_msg[obj_addr] = comment
-            elif obj_type == "SG" and obj_name:
-                comments_sig[(obj_addr, obj_name)] = comment
             continue
 
         # ── BA_ "GenMsgCycleTime" ────────────────────────────────────────

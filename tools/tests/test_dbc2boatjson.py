@@ -87,3 +87,27 @@ def test_min_max_pass_through_unscaled(
     assert sig["Max"] == dbc_max
     assert sig["Factor"] == factor
     assert sig["Offset"] == offset
+
+
+def test_comments_are_converted_and_other_types_ignored(tmp_path: Path) -> None:
+    dbc = tmp_path / "comments.dbc"
+    dbc.write_text(DBC + '''
+CM_ "Comment of the whole file";
+CM_ BU_ ECU "Node comment";
+CM_ EV_ EnvVar "Variable comment";
+CM_ BO_ 100 "Message comment";
+CM_ SG_ 100 VehicleSpeed "Speed, \\"displayed\\" value";
+CM_ SG_ 100 EngineSpeed "First line
+BO_ 999 NotAMessage : 8 ECU
+last line";
+CM_ SG_ 100 OutsideTemp "Comment after the multi-line one";
+''')
+    db = build_boat_db(parse_dbc(str(dbc)))
+
+    (msg,) = db["messages"]
+    comments = {s["SignalName"]: s["Comment"] for s in msg["signals"]}
+    assert msg["Comment"] == "Message comment"
+    assert comments["VehicleSpeed"] == 'Speed, "displayed" value'
+    assert comments["EngineSpeed"] == "First line\nBO_ 999 NotAMessage : 8 ECU\nlast line"
+    assert comments["OutsideTemp"] == "Comment after the multi-line one"
+    assert comments["CoolantTemp"] == ""
