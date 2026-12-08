@@ -476,6 +476,65 @@ def test_filter_form_preview_and_cancel(tree):
     assert FilterForm.from_filter(ReviewFilter(tag="Cross"), ["Alpha"], ["Cross"]).to_filter().tag == "Cross"
 
 
+def _with_intro(tree: dict[str, Path]) -> None:
+    (tree["tests"] / "Alpha.md").write_text(
+        "# TestSet: Alpha\n\nWhat Alpha covers.\n\nCommon precondition: gateway running.\n\n---\n\n"
+        + _case("TC_Alpha_001_one", "[Alpha]")
+        + "\n---\n\n"
+        + _case("TC_Alpha_002_two", "[Alpha], [Cross]")
+    )
+
+
+def test_definitions_carry_their_testset_intro(tree):
+    _with_intro(tree)
+    one, two, beta = parse_definitions(tree["tests"])
+    assert one.intro == (
+        "# TestSet: Alpha\n\nWhat Alpha covers.\n\nCommon precondition: gateway running."
+    )
+    assert two.intro == one.intro
+    assert beta.intro == "# Beta"
+
+
+def test_handle_key_toggles_testset_intro(tree):
+    _with_intro(tree)
+    assert main(_args(tree, "new", "run1")) == 0
+    session = _session(tree, "run1")
+    tui = ReviewTUI(session, ask_notes=False)
+
+    # `!` opens the intro at the top, a second `!` returns to the same place.
+    session.detail_scroll = 7
+    tui.show_help = True
+    tui._handle_key(None, ord("!"))
+    assert (tui.show_intro, tui.show_help, session.detail_scroll) == (True, False, 0)
+    text = [line for line, _attr in tui._intro_lines(session.current(), 60)]
+    assert text[0] == "TestSet: Alpha"
+    assert "Common precondition: gateway running." in text
+    tui._handle_key(None, ord("!"))
+    assert (tui.show_intro, session.detail_scroll) == (False, 7)
+
+    # Esc closes it too; after moving on, the new case starts at its top.
+    tui._handle_key(None, ord("!"))
+    tui._handle_key(None, ord("j"))
+    assert tui.show_intro is True
+    tui._handle_key(None, 27)
+    assert (tui.show_intro, session.detail_scroll) == (False, 0)
+
+
+def test_plain_review_prints_testset_intro(tree):
+    _with_intro(tree)
+    assert main(_args(tree, "new", "run1")) == 0
+    inputs = iter(["!", "q"])
+    printed: list[str] = []
+    view = ReviewPlain(
+        _session(tree, "run1"),
+        input_fn=lambda _prompt: next(inputs),
+        output=printed.append,
+        ask_notes=False,
+    )
+    assert view.run() == 0
+    assert any("Common precondition: gateway running." in line for line in printed)
+
+
 def test_handle_key_scroll_and_clear(tree):
     assert main(_args(tree, "new", "run1")) == 0
     session = _session(tree, "run1")

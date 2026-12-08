@@ -75,6 +75,8 @@ CROSS_CUTTING_ROW_RE = re.compile(r"(?m)^\|\s*\[([^\]]+)\]\s*\|")
 
 NON_DEFINITION_FILES = {"Structure.md", "TestSuite.md"}
 
+NO_INTRO = "This TestSet has no description or common preconditions."
+
 
 class TestReportError(Exception):
     """A usage or data error that should end the process with exit code 2."""
@@ -91,6 +93,7 @@ class Definition:
     sets: list[str]
     body: str
     order: int = 0
+    intro: str = ""  # TestSet description + common preconditions (text above the first case)
 
 
 @dataclass
@@ -186,6 +189,11 @@ def _parse_sets(body: str) -> list[str]:
     return TAG_RE.findall(m.group(1))
 
 
+def _parse_intro(text: str, first_case: int) -> str:
+    """The file's text above its first case, without the closing ``---`` rule."""
+    return re.sub(r"\n-{3,}\s*\Z", "", text[:first_case].strip()).rstrip()
+
+
 def parse_definitions(tests_dir: Path, suite_index: Optional[SuiteIndex] = None) -> list[Definition]:
     """Return every TestCase definition, in the suite's documented run order."""
     if not tests_dir.is_dir():
@@ -200,6 +208,7 @@ def parse_definitions(tests_dir: Path, suite_index: Optional[SuiteIndex] = None)
             continue
         text = path.read_text(encoding="utf-8")
         matches = list(CASE_HEADING_RE.finditer(text))
+        intro = _parse_intro(text, matches[0].start()) if matches else ""
         for i, m in enumerate(matches):
             start = m.start()
             end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
@@ -214,6 +223,7 @@ def parse_definitions(tests_dir: Path, suite_index: Optional[SuiteIndex] = None)
                         set_name=path.stem,
                         sets=_parse_sets(body),
                         body=body,
+                        intro=intro,
                     ),
                 )
             )
@@ -1268,13 +1278,18 @@ class ReviewPlain:
                 self.session.jump_to_run_order(int(choice[1:]))
             except ValueError:
                 self.output("invalid run-order index (use @N)")
+        elif choice == "!":
+            definition = self.session.current()
+            self.output("")
+            self.output((definition.intro if definition else "") or NO_INTRO)
         elif lowered in ("?", "h", "help"):
             self.output(
                 "o/n/i/s verdict · e edit notes · u undo · b/j move · g/G first/last\n"
-                "/text filter · f cycle filter · x clear filters · @N jump to run order N · q quit"
+                "/text filter · f cycle filter · x clear filters · @N jump to run order N\n"
+                "! TestSet description and common preconditions · q quit"
             )
         else:
-            self.output("unknown key (o/n/i/s/e/u/b/j/g/G/f/q, /text, @N, ?)")
+            self.output("unknown key (o/n/i/s/e/u/b/j/g/G/f/q, /text, @N, !, ?)")
         return True
 
     def _record(self, verdict: str) -> None:
@@ -1319,6 +1334,8 @@ class ReviewTUI:
         self.ask_notes = ask_notes
         self.running = True
         self.show_help = False
+        self.show_intro = False
+        self._case_scroll: tuple[str, int] = ("", 0)  # where the case was scrolled to before `!`
         self._status = ""
         self._status_until = 0.0
         self._list_offset = 0
@@ -1422,7 +1439,8 @@ class ReviewTUI:
                 self._copy(stdscr, definition.id, "case id")
         elif key == ord("Y"):
             if self._detail_text:
-                self._copy(stdscr, self._detail_text, "definition")
+                self._copy(
+                    stdscr, self._detail_text, "TestSet intro" if self.show_intro else "definition")
         elif key == ord("o"):
             self._record(stdscr, "OK")
         elif key == ord("n"):
@@ -1454,11 +1472,28 @@ class ReviewTUI:
         elif key == 27:
             if self.show_help:
                 self.show_help = False
+            elif self.show_intro:
+                self._toggle_intro()
         elif key == ord("c"):
             self._change_campaign(stdscr)
         elif key in (ord("?"), ord("h")):
             self.show_help = not self.show_help
+        elif key == ord("!"):
+            self._toggle_intro()
         return True
+
+    def _toggle_intro(self) -> None:
+        """Switch the detail pane between the case and its TestSet's intro."""
+        definition = self.session.current()
+        test_id = definition.id if definition else ""
+        self.show_help = False  # it would cover the intro
+        self.show_intro = not self.show_intro
+        if self.show_intro:
+            self._case_scroll = (test_id, self.session.detail_scroll)
+            self.session.detail_scroll = 0
+        else:
+            saved_id, scroll = self._case_scroll
+            self.session.detail_scroll = scroll if saved_id == test_id else 0
 
     def _jump_section(self, direction: int) -> None:
         offsets = self._section_offsets
@@ -1601,7 +1636,8 @@ class ReviewTUI:
             stdscr,
             top,
             detail_x,
-            " Details"[:detail_width].ljust(detail_width),
+            (" Description and common preconditions  (! or Esc: back)" if self.show_intro
+             else " Details")[:detail_width].ljust(detail_width),
             curses.A_BOLD,
         )
 
@@ -1630,7 +1666,10 @@ class ReviewTUI:
             self._safe(stdscr, top + 1 + row, 0, text[:list_width].ljust(list_width), attr)
 
         # Detail rows
-        detail_lines = self._detail_lines(definition, result, detail_width)
+        if self.show_intro and definition is not None:
+            detail_lines = self._intro_lines(definition, detail_width)
+        else:
+            detail_lines = self._detail_lines(definition, result, detail_width)
         scroll = min(self.session.detail_scroll, max(0, len(detail_lines) - (pane_height - 1)))
         self.session.detail_scroll = scroll  # keep scrolling bounded
         for row in range(pane_height - 1):
@@ -1649,7 +1688,7 @@ class ReviewTUI:
             stdscr,
             footer_y,
             0,
-            " o OK  n NOK  i INCON  s SKIP  e notes  u undo  / search ".ljust(width),
+            " o OK  n NOK  i INCON  s SKIP  e notes  u undo  / search  ! preconditions ".ljust(width),
             curses.A_REVERSE,
         )
         second = (
@@ -1690,7 +1729,25 @@ class ReviewTUI:
         body = definition.body
         if body.startswith("### "):
             body = body.split("\n", 1)[1] if "\n" in body else ""
-        for raw in body.splitlines():
+        lines.extend(self._wrap_text(body, width))
+        self._section_offsets = section_offsets(lines)
+        self._detail_text = "\n".join(text for text, _attr in lines)
+        return lines
+
+    def _intro_lines(self, definition: Definition, width: int) -> list[tuple[str, int]]:
+        import curses
+
+        heading, _, text = (definition.intro or NO_INTRO).partition("\n")
+        lines = [(heading.lstrip("# ")[:width], curses.A_BOLD)]
+        lines.extend(self._wrap_text(text, width))
+        self._section_offsets = section_offsets(lines)
+        self._detail_text = definition.intro
+        return lines
+
+    @staticmethod
+    def _wrap_text(text: str, width: int) -> list[tuple[str, int]]:
+        lines: list[tuple[str, int]] = []
+        for raw in text.splitlines():
             if not raw:
                 lines.append(("", 0))
                 continue
@@ -1698,8 +1755,6 @@ class ReviewTUI:
                 raw, width, replace_whitespace=False, drop_whitespace=False
             ) or [raw]
             lines.extend((line, 0) for line in wrapped)
-        self._section_offsets = section_offsets(lines)
-        self._detail_text = "\n".join(text for text, _attr in lines)
         return lines
 
     def _draw_help(self, stdscr, top: int, x: int, width: int, height: int) -> None:
@@ -1722,6 +1777,7 @@ class ReviewTUI:
             "  x               clear all filters",
             "  c               switch campaign",
             "  q               quit",
+            "  !               toggle TestSet description + common preconditions",
             "  ?               toggle this help (Esc closes it)",
             "  Esc             close this help",
         ]

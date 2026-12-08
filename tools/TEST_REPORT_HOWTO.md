@@ -75,6 +75,7 @@ result. Keys:
 | `F` | filter editor: Set, Tag, Verdict, Unrecorded, Text |
 | `x` | clear **all** filters (text/tag/set/verdict/unrecorded) |
 | `c` | switch campaign |
+| `!` | toggle the description and common preconditions of the selected case's TestSet (`Esc` also goes back; scroll with `J`/`K`, `PgUp`/`PgDn`) |
 | `?` | help overlay |
 | `q` | quit |
 
