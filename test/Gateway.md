@@ -21,10 +21,6 @@ driver selection, plugin loading, tick configuration, and shutdown.
 - Gateway starts without error and logs that it is serving gRPC on `0.0.0.0:50051`
 - `list-ifaces` shows `vcan0` as a CAN interface using the virtual driver
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Gateway_002_start_with_multiple_interfaces
@@ -40,10 +36,6 @@ driver selection, plugin loading, tick configuration, and shutdown.
 
 **Expected:**
 - Both interfaces are listed and usable (a frame can be sent on each)
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -65,10 +57,6 @@ driver selection, plugin loading, tick configuration, and shutdown.
   `vcan0` with the virtual driver
 - No error at startup; both interfaces accept frames
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Gateway_004_start_with_ethernet_interface
@@ -79,15 +67,17 @@ driver selection, plugin loading, tick configuration, and shutdown.
 - A veth pair exists (`sudo ip link add veth0 type veth peer name veth1 && sudo ip link set veth0 up && sudo ip link set veth1 up`)
 
 **TestSteps:**
-1. Start the gateway with `BOAT_ETH_INTERFACES=veth0`
+1. Start the gateway with `BOAT_ETH_INTERFACES=raw:veth0` and `CAP_NET_RAW`
+   (`cmake --build --preset <preset> --target setcap`, rerun after every rebuild)
 2. Run `boat frame list-ifaces`
 
 **Expected:**
-- `veth0` is listed as an Ethernet interface
+- Startup log shows `Registered raw Ethernet interface 'veth0'`
+- `veth0` is listed as an Ethernet interface (registered without the `raw:` prefix)
 
-**Verdict:** NOT_TESTED
-
-**Result:**
+> A plain `veth0` entry would also be listed, but it selects the UDP-multicast
+> virtual driver and never opens the veth link (see `Ethernet.md`) — so it would not
+> prove the gateway can use the interface.
 
 ---
 
@@ -108,30 +98,25 @@ driver selection, plugin loading, tick configuration, and shutdown.
   (CAN-TP bound to `vcan0`)
 - `boat plugin list` shows both plugins as loaded
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
-### TC_Gateway_006_v7_plugin_rejected
+### TC_Gateway_006_outdated_abi_plugin_rejected
 
 **TestSets:** [Gateway], [Plugins], [Error]
 
 **Preconditions:**
-- A plugin `.so` built against plugin ABI v7 (or a stub reporting `BOAT_PLUGIN_ABI_VERSION` = 7)
+- A plugin `.so` built against the *previous* plugin ABI. `src/tests/fixtures/
+  stale_abi_plugin.cpp` is exactly that fixture: it reports
+  `BOAT_PLUGIN_ABI_VERSION - 1` (v8 while the host requires v9), built as
+  `build/<preset>/src/tests/stale_abi_plugin.so`
 
 **TestSteps:**
-1. Start the gateway with `BOAT_NODE_PLUGINS=<v7_plugin.so>`
+1. Start the gateway with `BOAT_NODE_PLUGINS=<build>/src/tests/stale_abi_plugin.so`
 
 **Expected:**
 - The plugin is rejected at load with a clear error message naming the ABI version mismatch
 - The gateway either continues without the plugin or exits with a diagnostic — it must not
   crash or load the plugin partially
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -143,17 +128,15 @@ driver selection, plugin loading, tick configuration, and shutdown.
 - Gateway built; `vcan0` up; PDU router plugin available
 
 **TestSteps:**
-1. Start the gateway with `BOAT_NODE_TICK_US=100` and a cyclic PDU route (cycle 10 ms)
-2. Measure the frame cadence on `vcan0` with `candump -t d vcan0`
-3. Repeat with `BOAT_NODE_TICK_MS=1` and with both variables set simultaneously
+1. Start the gateway with `BOAT_NODE_TICK_US=4000`
+2. Create a cyclic PDU route via `boat pdu route --id 0x100 --transport can --iface vcan0 --send-type cyclic --cycle-ms 1` (cycle 1 ms)
+3. Start sending the PDU via `boat pdu send --id 0x100 --data AABBCCDD`
+4. Measure the frame cadence on `vcan0` with `candump -t d vcan0`
+5. Repeat with `BOAT_NODE_TICK_MS=2` and with both variables set simultaneously
 
 **Expected:**
-- Cyclic frames appear at the configured cycle time within tick resolution
+- The tick resolution is the limiting factor in the test. So the messages shall appear
 - When both variables are set, `BOAT_NODE_TICK_US` takes precedence
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -162,26 +145,29 @@ driver selection, plugin loading, tick configuration, and shutdown.
 **TestSets:** [Gateway]
 
 **Preconditions:**
-- Gateway running with one CAN interface and one plugin loaded
+- All commands from `boat-platform/`; `candump vcan0` running in a separate terminal
+- Gateway running with one CAN interface and a plugin that sends ID `0x456` once per second:
+  `BOAT_CAN_INTERFACES=vcan0 BOAT_NODE_PLUGINS='build/debug/src/tests/traffic_plugin.so?{"iface":"vcan0","can_id":"0x456","period_ticks":1000}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 
 **TestSteps:**
-1. Send SIGINT (Ctrl+C) to the gateway process
-2. Restart the gateway with the same configuration
+1. Without any client connected, press Ctrl+C in the gateway terminal, then run `echo $?`
+2. Start the gateway again with the same command
+3. Connect two streaming clients, each in its own terminal, and leave them running:
+   `boat frame subscribe`
+   `python3 nodes/can_request_responder.py --iface vcan0`
+4. Press Ctrl+C in the gateway terminal, then run `echo $?`. Do not touch the clients
+5. Wait 30 s (the time to notice an unintended stop), then start the gateway again
+6. Wait 10 s, then send a request: `cansend vcan0 7E0#01`
 
 **Expected:**
-- Gateway shuts down cleanly (plugins unloaded, no crash, exit code 0 or documented signal exit)
-- Restart succeeds — no leaked sockets ("address already in use") or stale lock files
-
-**Verdict:** OK
-
-**Result:**
-Verified on real hardware (`agn-testcomputer`): a gateway with `vcan0` and
-a connected gRPC client, stopped via `kill` (SIGTERM/SIGKILL rather than
-literal Ctrl+C, equivalent for this check), restarted immediately with the
-identical configuration on the same port — bound and started listening
-right away, no "address already in use" refusal. This specifically
-exercises the fix in TC_Gateway_012 below; see that case for the bug this
-used to hit and its root cause.
+- Step 1: the gateway exits within 5 s, exit code 0, no crash; `0x456` stops
+- Step 2: starts normally -- no "address already in use", no stale lock files
+- Step 4: the gateway exits within 5 s with exit code 0, although both clients are still
+  connected; `0x456` stops (#133)
+- Step 5: starts normally; `0x456` is sent once per second, not twice (no old gateway is left
+  running)
+- Step 6: both clients have reconnected by themselves: the node answers on `0x7E8`, and
+  `boat frame subscribe` shows the frames again (#133)
 
 ---
 
@@ -197,10 +183,6 @@ used to hit and its root cause.
 
 **Expected:**
 - A clear error naming the missing interface (not a crash or silent success)
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -223,13 +205,6 @@ used to hit and its root cause.
 - Both remain independently reachable at their respective ports; neither
   affects the other
 
-**Verdict:** OK
-
-**Result:**
-Verified on real hardware: both instances started, both logged their correct
-port, both stayed alive, and a CLI client reached each one specifically via
-`--host localhost:<port>`.
-
 ---
 
 ### TC_Gateway_011_refuses_duplicate_port_binding
@@ -249,17 +224,6 @@ port, both stayed alive, and a CLI client reached each one specifically via
   second instance
 - The first instance is completely unaffected
 
-**Verdict:** OK
-
-**Result:**
-Verified on real hardware: second instance printed `[Gateway] ERROR: port
-50051 is already in use by another process...` and exited with code 1; the
-first instance remained alive throughout. Before this fix, gRPC's
-`SO_REUSEPORT` meant the second instance would have started "successfully"
-and silently split traffic with the first (see
-`backlog/gateway_backlog.md`'s now-resolved item) -- this test specifically
-guards against that regression.
-
 ---
 
 ### TC_Gateway_012_same_port_restart_after_active_connection
@@ -267,8 +231,7 @@ guards against that regression.
 **TestSets:** [Gateway]
 
 **Preconditions:**
-- Gateway built with the `SO_REUSEADDR` fix in `RefuseIfPortInUse()`
-  (`src/gateway/grpc_gateway/main.cpp`)
+- have a client node like: boat-platform/nodes/cyclic_can_sender.py
 
 **TestSteps:**
 1. Start a gateway on a given port; connect a real gRPC client to it (a
@@ -278,39 +241,10 @@ guards against that regression.
    that port exists
 3. Immediately (no deliberate wait) start a new gateway instance on the
    *identical* port
-4. Repeat TC_Gateway_011's scenario: start a second instance on a port a
-   gateway is genuinely, currently listening on
 
 **Expected:**
 - Step 3: starts and binds immediately -- no "port already in use" refusal,
   despite the `TIME-WAIT` entry from step 2
-- Step 4: still correctly refused -- the fix only relaxes the `TIME-WAIT`
-  case, a genuinely live listener on the port must still block a second
-  instance (regression guard against `TC_Gateway_011` and
-  `backlog/gateway_backlog.md`'s "second gateway silently shares a port"
-  issue coming back)
-
-**Verdict:** OK
-
-**Result:**
-Verified on real hardware (`agn-testcomputer`). Before the fix: killed a
-gateway with an active client connection, confirmed via `ss -tan` a
-lingering `[::1]:<port>` connection in `TIME-WAIT`, and a same-port restart
-attempt failed with `[Gateway] ERROR: port <port> is already in use...` for
-up to ~60s even though `ss -ltnp` showed no actual listener -- root cause:
-`RefuseIfPortInUse()`'s own probe `bind()` (not gRPC's real listener) was
-failing against the `TIME-WAIT` entry, having no `SO_REUSEADDR` set. Fixed
-by setting `SO_REUSEADDR` on the probe socket. After the fix and rebuild:
-repeated the identical sequence -- killed a gateway with a connected
-`cyclic_can_sender.py` client, confirmed the same `TIME-WAIT` entry via
-`ss -tan`, immediately started a new instance on the same port -- it bound
-and logged `[Gateway] gRPC server listening on 0.0.0.0:<port>` right away,
-no refusal, and the still-running client transparently reconnected and
-resumed sending on the wire (confirmed via `candump`). Step 4 (genuine
-second-instance refusal) re-verified unaffected -- `TC_Gateway_011` still
-passes with the fix in place, confirming `SO_REUSEADDR` didn't reintroduce
-the `SO_REUSEPORT` port-sharing problem. Full incident writeup in
-`backlog/gateway_backlog.md`.
 
 ---
 
@@ -342,10 +276,6 @@ the `SO_REUSEPORT` port-sharing problem. Full incident writeup in
 - Step 5: `buses.can` is `["vcan0","vcan_missing"]`, `can_opened` is `[true, false]`, and
   `warnings` contains `CAN interface 'vcan_missing' failed to open`
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Gateway_014_tls_and_mtls
@@ -353,18 +283,16 @@ the `SO_REUSEPORT` port-sharing problem. Full incident writeup in
 **TestSets:** [Gateway], [CLI], [Error]
 
 **Preconditions:**
-- A throwaway CA, a gateway cert for `localhost` (SAN `DNS:localhost,IP:127.0.0.1`) and a
-  client cert signed by the same CA, e.g.:
-  `openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=boat-test-ca -keyout ca.key -out ca.pem`,
-  then `openssl req -newkey ... | openssl x509 -req -CA ca.pem -CAkey ca.key ...` for `gw.pem/gw.key`
-  and `cl.pem/cl.key`
+- Certificates created with `python3 test/fixtures/make_fixtures.py` (they expire after 2 days;
+  running it again renews them): a throwaway CA, and a gateway and a client certificate signed by it
+- All commands from `boat-platform/`; in both terminals first run `export T=../test/fixtures/tls`
 
 **TestSteps:**
-1. `BOAT_GRPC_PORT=50062 BOAT_TLS_CERT=gw.pem BOAT_TLS_KEY=gw.key BOAT_TLS_CLIENT_CA=ca.pem boat_gateway`
+1. `BOAT_GRPC_PORT=50062 BOAT_TLS_CERT=$T/gw.pem BOAT_TLS_KEY=$T/gw.key BOAT_TLS_CLIENT_CA=$T/ca.pem ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 2. `export BOAT_HOST=localhost:50062`; `boat frame list-ifaces` (plaintext)
-3. `BOAT_TLS_CA=ca.pem boat frame list-ifaces` (TLS, no client cert)
-4. `BOAT_TLS_CA=ca.pem BOAT_TLS_CLIENT_CERT=cl.pem BOAT_TLS_CLIENT_KEY=cl.key boat frame list-ifaces`
-5. `BOAT_TLS_CA=ca.pem BOAT_TLS_CLIENT_CERT=cl.pem boat frame list-ifaces` (key missing)
+3. `BOAT_TLS_CA=$T/ca.pem boat frame list-ifaces` (TLS, no client cert)
+4. `BOAT_TLS_CA=$T/ca.pem BOAT_TLS_CLIENT_CERT=$T/cl.pem BOAT_TLS_CLIENT_KEY=$T/cl.key boat frame list-ifaces`
+5. `BOAT_TLS_CA=$T/ca.pem BOAT_TLS_CLIENT_CERT=$T/cl.pem boat frame list-ifaces` (key missing)
 6. Start a gateway with only `BOAT_TLS_CERT` set
 
 **Expected:**
@@ -374,7 +302,3 @@ the `SO_REUSEPORT` port-sharing problem. Full incident writeup in
 - Step 5: client-side `TlsConfigError` saying the client cert and key must be set together --
   no silent fallback to plaintext
 - Step 6: `[tls] BOAT_TLS_CERT and BOAT_TLS_KEY must be set together; refusing to start`, exit 1
-
-**Verdict:** NOT_TESTED
-
-**Result:**

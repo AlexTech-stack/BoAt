@@ -23,10 +23,6 @@ via `./start_ui.sh`.
 **Expected:**
 - Every UI serves its page (HTTP 200, BoAt-styled page with the ⛵ header)
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_WebUIs_002_shared_navigation
@@ -45,10 +41,6 @@ via `./start_ui.sh`.
   Recorder) — standalone tools are NOT mixed in; the current page is highlighted;
   links resolve using the browser's current hostname
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_WebUIs_003_launcher_interface_creation
@@ -64,10 +56,6 @@ via `./start_ui.sh`.
 
 **Expected:**
 - The interface exists and is up; the Launcher lists it
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -87,10 +75,6 @@ via `./start_ui.sh`.
 - Gateway starts, log lines stream into the UI, gRPC answers; stop terminates the
   process and the UI reflects the stopped state with exit code
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_WebUIs_005_dashboard_live_frames
@@ -107,10 +91,6 @@ via `./start_ui.sh`.
 **Expected:**
 - The frame appears in the live CAN trace within ~1 s with correct ID/data; event
   log and bus-signal panes update when corresponding traffic exists
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -131,40 +111,6 @@ via `./start_ui.sh`.
 - Node subprocess starts (traffic/log visible), log streams into the UI, stop
   terminates it and shows the exit code; interactive nodes are marked not runnable
 
-**Verdict:** OK
-
-**Result:**
-Verified on real hardware (`agn-testcomputer`) via the actual API calls the
-web UI's own JS makes (equivalent to using the page): `GET /api/nodes`
-correctly discovered both `cyclic_can_sender` and `can_request_responder`
-(neither interactive -- no `input()` in either), with their module
-docstrings shown. `POST /api/nodes/can_request_responder/start?address=
-localhost:50055` started it; confirmed it was genuinely functioning (not
-just "a process exists") by sending a real CAN request and capturing the
-reply on the wire via `candump`: `0x7E0 [22 F1 90]` → `0x7E8 [50 01]`,
-<1ms turnaround. `POST .../stop` cleanly terminated it; a subsequent
-`GET /api/nodes` showed `status: "stopped"`. `GET /api/nodes/.../log`
-showed the `[control-panel] started PID ...` line as expected.
-
-**Update (2026-08-13):** user reported `cyclic_can_sender.py` running
-consistently 3-4ms late per cycle (a 300ms-configured cycle measuring
-303-304ms via `candump -t d`). Root cause: the script's deadline was
-computed *after* `send_can()` (a synchronous gRPC call, a few ms even over
-loopback) returned, silently adding that call's own duration on top of
-every cycle -- the same class of bug the CanTp plugin's TX thread had
-before an earlier fix in this session moved its deadline computation to
-before the send. Fixed the same way here (deadline relative to cycle
-start, not post-send), plus tightened the wait loop to sleep the precise
-remaining time near the deadline instead of always rounding up to a full
-50ms poll chunk. Re-verified on real hardware: before the fix, 12
-consecutive cycles measured 302.96-304.49ms (mean 303.94ms) against a
-300ms-configured cycle; after, 11 steady-state cycles measured
-299.98-300.33ms (mean ~300.14ms, within 0.05% of the target -- the one
-low outlier, 292ms on the very first cycle, is one-time gRPC channel/stub
-warm-up, not a steady-state issue). Not marking this TestCase's own
-verdict down -- the start/stop/discovery behavior it actually covers was
-never wrong -- see `backlog/nodes_backlog.md` for the full account.
-
 ---
 
 ### TC_WebUIs_007_commander_raw_send
@@ -180,10 +126,6 @@ never wrong -- see `backlog/nodes_backlog.md` for the full account.
 **Expected:**
 - The frame appears on the bus exactly as composed
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_WebUIs_008_commander_pdu_composed_send
@@ -191,7 +133,9 @@ never wrong -- see `backlog/nodes_backlog.md` for the full account.
 **TestSets:** [WebUIs], [PDU]
 
 **Preconditions:**
-- A PDU database with scaled signals loaded in the Commander
+- `systemtest_pdu_db_mixed_signals.json` loaded in the Commander (a working copy of
+  `test/fixtures/pdu_db/pdu_db_mixed_signals.json`, created with
+  `python3 test/fixtures/make_fixtures.py`)
 
 **TestSteps:**
 1. Select a message, set signal values in engineering units, send
@@ -200,10 +144,6 @@ never wrong -- see `backlog/nodes_backlog.md` for the full account.
 **Expected:**
 - Signal packing (start bit, length, byte order, factor/offset) matches the database
   — same packing rules as TC_PDU_006
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -222,10 +162,6 @@ never wrong -- see `backlog/nodes_backlog.md` for the full account.
 - The inspector shows the RPC (method name, caller ip:port, lifecycle events,
   message sizes, duration, status code) in near-real time
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_WebUIs_010_ui_behavior_gateway_down
@@ -242,10 +178,6 @@ never wrong -- see `backlog/nodes_backlog.md` for the full account.
 - The UIs stay up and clearly indicate the gateway is unreachable (status badge /
   error toast) — no unhandled exceptions, no blank pages; they recover automatically
   once the gateway is back
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -272,145 +204,26 @@ never wrong -- see `backlog/nodes_backlog.md` for the full account.
   stop/start of either node process — within a few seconds of the gateway
   becoming reachable again
 
-**Verdict:** OK
-
-**Result:**
-Verified on real hardware (`agn-testcomputer`), on an isolated test gateway/
-`vcan0` pair (the user's own live 50056/`vcan1` session was confirmed
-untouched throughout via `ps`/`ss`). This TestCase exists because of a real
-bug found by the user running exactly this scenario through admin_gui: on
-stopping the gateway, `cyclic_can_sender.py` crashed outright (uncaught
-exception from `send_can()`) while `can_request_responder.py` stayed alive
-but went silently idle forever (a bare `except: pass` around
-`FrameNode.subscribe()`'s stream loop swallowed the disconnect, and nothing
-ever told the main thread the subscription had died) — needing a manual
-stop+start to work again after the gateway came back. Root-caused and fixed
-in the SDK (`sdk/python/boat/frame_node.py`): `subscribe()` now retries with
-capped exponential backoff instead of dying silently, `send()`/`send_can()`
-raise instead of hanging (matched by a `try/except` added to
-`cyclic_can_sender.py`'s send loop so it retries next cycle instead of
-crashing), and — found only by actually testing recovery time, not just
-"does it crash" — `FrameNode._reconnect()` discards and recreates the gRPC
-channel on every retry, since retrying against the *same* channel left both
-nodes stuck 90+ seconds after the gateway was already confirmed reachable
-again (grpc-python's own per-channel reconnect backoff, independent of
-anything this SDK's retry loop does). With all three pieces in place: killed
-the test gateway, confirmed via log tail that neither node crashed and both
-logged their own retry/backoff messages; restarted the gateway on the same
-port (after an unrelated `TIME-WAIT` delay — see
-`backlog/gateway_backlog.md`'s "Restarting a gateway on the same port" entry,
-a separate finding, not this bug); `candump` showed the cyclic sender's
-300ms-cycle traffic resume within seconds with zero manual action, and a
-fresh `cansend vcan0 7E0#22F19000` got the expected `7E8 [50 01]` reply back
-in ~3.6ms from the still-running responder process. Full account in
-`backlog/nodes_backlog.md`'s "gateway restart left nodes stuck" entry.
-
 ---
 
 ### TC_WebUIs_012_plugin_based_nodes
 
-**TestSets:** [WebUIs], [PDU], [CanTp]
+**TestSets:** [WebUIs], [PDU]
 
 **Preconditions:**
-- A gateway running with `BOAT_CAN_INTERFACES=vcan0` and
-  `BOAT_NODE_PLUGINS=<path>/pdu_router.so,<path>/can_tp.so?{"iface":"vcan0"}`
+- Gateway running with both plugins (all commands from `boat-platform/`):
+  `BOAT_CAN_INTERFACES=vcan0 BOAT_NODE_PLUGINS='build/debug/src/plugins/pdu_router/pdu_router.so,build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan0"}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+- `candump vcan0 -t d` running in a separate terminal
 
 **TestSteps:**
-1. Start `pdu_cyclic_publisher.py` against it; observe the wire via `candump`
-2. Start `can_tp_trigger_sender.py` against it; send a short trigger frame
-   (payload byte <= 7) via `cansend`
-3. Send a trigger requesting > 7 bytes, then hand-send a Flow Control frame
-   via `cansend` on the node's `--target-addr`, forcing real
-   First-Frame/Flow-Control/Consecutive-Frame segmentation
-4. Send an empty-payload trigger frame; send a trigger with payload byte `00`
-5. Start both nodes against a gateway *without* either plugin loaded
-6. Kill and restart the gateway (plugins loaded again), then send a single
-   trigger with no prior "warm-up" trigger
+1. `python3 nodes/pdu_cyclic_publisher.py --iface vcan0 --pdu-id 0x100 --data 0102030405060708 --cycle-ms 500`
+2. Stop the node with Ctrl+C
 
 **Expected:**
-- Step 1: the configured PDU ID appears on the wire as a CAN frame with the
-  configured payload, on the configured cycle
-- Step 2: a correctly-formed Single Frame goes out on `--source-addr` with
-  the requested number of incrementing bytes (`00 01 02 ...`)
-- Step 3: a First Frame goes out with the correct total length; after Flow
-  Control, the correct number of Consecutive Frames follow with the
-  incrementing sequence continuing correctly across frame boundaries, no
-  gaps/duplicates
-- Step 4: an empty payload falls back to `--default-length`; a `00` payload
-  byte sends nothing and logs a clear "0 bytes -- nothing to send" line
-  instead of attempting a degenerate send
-- Step 5: `configure()`/`configure_route()` fails cleanly with a clear
-  "is the plugin loaded?" message -- no crash, no silent no-op
-- Step 6: the very first trigger after the gateway comes back still
-  succeeds -- the node detects the stale "configured" state from the
-  `FAILED_PRECONDITION` the plugin returns (its N-SDU session was wiped by
-  the restart), reconfigures, and retries that same trigger once, rather
-  than silently dropping it
+- Step 1: ID `0x100` with data `01 02 03 04 05 06 07 08` appears every ~500 ms
+- Step 2: the node prints `shutting down` and the frames stop
 
-**Verdict:** OK
-
-**Result:**
-Verified on real hardware (`agn-testcomputer`) on an isolated test
-gateway/`vcan0` pair with both plugins loaded, the user's own live session
-confirmed untouched throughout. Step 1: `candump` showed CAN ID `0x100`
-with payload `01 02 03 04 05 06 07 08` on a 300ms cycle as configured.
-
-This TestCase's node was reworked mid-verification: the original design
-(`can_tp_echo_responder.py`, reassembling and echoing back whatever ISO-TP
-message it received) turned out to be untestable by hand -- reported by
-the user after trying it via `cansend`: "It doesn't seem to echo the
-messages back. However it sends out flow control messages." Root cause:
-receiving a multi-frame message requires being a full ISO-TP *requester*
-yourself (send Consecutive Frames in response to the plugin's own Flow
-Control), which a single `cansend` can't do -- the plugin correctly
-emitted Flow Control and then waited forever for Consecutive Frames
-nobody was sending, so nothing ever reassembled and nothing was ever
-going to echo back. Replaced with `can_tp_trigger_sender.py` per the
-user's own design: a plain CAN trigger frame (`--trigger-id`, default
-`0x111`) whose payload's first byte is a length causes the node to
-`send()` a fresh incrementing-byte payload (`00 01 02 ...`) through the
-plugin's own segmentation -- a human only needs to supply Flow Control by
-hand to watch a real multi-frame exchange, which `cansend` *can* do.
-
-Step 2: `cansend vcan0 111#06` (using the node's default addressing,
-`--source-addr 0x200`) produced `0x200  06 00 01 02 03 04 05 CC` -- a
-correct Single Frame (6 bytes fits in one frame, so the plugin correctly
-skipped segmentation entirely). Step 3, matching the user's own worked
-example exactly: `cansend vcan0 111#0A` produced First Frame
-`0x200  10 0A 00 01 02 03 04 05` (length 10); `cansend vcan0
-201#300000CCCCCCCCCC` (Flow Control: CTS, BS=0, STmin=0) produced
-Consecutive Frame `0x200  21 06 07 08 09 CC CC CC` -- byte-for-byte what
-the user described. A 20-byte variant (`cansend vcan0 111#14`) produced a
-First Frame plus two Consecutive Frames (`21 06 07 08 09 0A 0B 0C` /
-`22 0D 0E 0F 10 11 12 13`), the full `00`-`13` sequence intact across both.
-Step 4: an empty/RTR trigger fell back to `--default-length` (8); a `00`
-payload byte logged the "0 bytes -- nothing to send" line and sent
-nothing, confirmed via a clean `candump` capture showing no frame.
-
-Step 5 (both nodes against a plugin-less gateway): `pdu_cyclic_publisher.py`'s
-`configure_route()` (`PduNode`, which catches `grpc.RpcError` internally)
-returned `False` cleanly, printed the expected hint, and kept retrying.
-`can_tp_trigger_sender.py`'s `configure()` (`CanTpHandle`, which does
-**not** catch `grpc.RpcError`) raised instead, caught by the node's own
-`ensure_configured()`; the exception's own message
-(`NOT_FOUND: "no CanTp plugin loaded for iface 'vcan0'"`) was printed
-verbatim, same reasoning as the earlier echo-responder's fix.
-
-Step 6 caught a second real bug, found only by testing the exact restart
-scenario end-to-end: the node's `state["configured"]` flag doesn't know
-the gateway restarted until an actual `configure()`/`send()` call fails --
-nothing else invalidates it -- so the *first* trigger after any restart
-hit `send()`'s `FAILED_PRECONDITION` ("no N-SDU connection configured"),
-got logged, and was silently dropped; only the *second* trigger actually
-went out. Fixed by retrying once within the same trigger: on a `send()`
-failure, reconfigure with a fresh `CanTpHandle` and immediately retry
-that same payload before giving up. Re-verified after the fix: killed the
-gateway, restarted it, waited for `FrameNode`'s own background stream to
-reconnect, then sent a *single* trigger with no warm-up -- both the
-short (Single Frame) and the 20-byte (First Frame + 2 Consecutive Frames)
-cases succeeded on that one trigger, confirmed via `candump` and a log
-showing the self-heal ("send() raised (...); reconfiguring and retrying
-this trigger once...") followed by no further error.
+Note: the CAN-TP node and the error cases are covered by TC_WebUIs_015 to TC_WebUIs_018.
 
 ---
 
@@ -435,10 +248,6 @@ this trigger once...") followed by no further error.
   trace root is read or written. (The Trace and Eth Analyzers are not confined -- they only
   read, and only files with a trace suffix; they rely on the loopback bind.)
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_WebUIs_014_dashboard_metrics_panel
@@ -460,6 +269,92 @@ this trigger once...") followed by no further error.
 - Any non-zero drop counter is visibly highlighted
 - Step 3: the panel reconnects without a page reload
 
-**Verdict:** NOT_TESTED
+---
 
-**Result:**
+### TC_WebUIs_015_can_tp_node_segmentation
+
+**TestSets:** [WebUIs], [CanTp]
+
+**Preconditions:**
+- Gateway running with both plugins, as in TC_WebUIs_012; `candump vcan0` running
+- Node running (from `boat-platform/`): `python3 nodes/can_tp_trigger_sender.py --iface vcan0`
+  (trigger ID `0x111`, sends as `0x200`, expects Flow Control on `0x201`)
+
+**TestSteps:**
+1. Request 5 bytes: `cansend vcan0 111#05`
+2. Request 20 bytes and send the Flow Control (paste as one line, the node waits only 1 s):
+   `cansend vcan0 111#14; sleep 0.3; cansend vcan0 201#300000CCCCCCCCCC`
+
+**Expected:**
+- Step 1: one Single Frame `200#050001020304CCCC`
+- Step 2: First Frame `200#1014000102030405`; after the Flow Control the two Consecutive Frames
+  `200#21060708090A0B0C` and `200#220D0E0F10111213`. The bytes count up from `00` to `13`
+  without a gap or duplicate
+
+---
+
+### TC_WebUIs_016_can_tp_node_trigger_length
+
+**TestSets:** [WebUIs], [CanTp]
+
+**Preconditions:**
+- As TC_WebUIs_015
+
+**TestSteps:**
+1. Trigger without payload (paste as one line):
+   `cansend vcan0 111#; sleep 0.3; cansend vcan0 201#300000CCCCCCCCCC`
+2. Trigger that requests 0 bytes: `cansend vcan0 111#00`
+
+**Expected:**
+- Step 1: the node uses its default length of 8 bytes: First Frame `200#1008000102030405`, then
+  Consecutive Frame `200#210607CCCCCCCCCC`
+- Step 2: nothing is sent on `0x200`; the node prints
+  `trigger requested 0 bytes -- nothing to send`
+
+---
+
+### TC_WebUIs_017_plugin_nodes_without_plugin
+
+**TestSets:** [WebUIs], [Error]
+
+**Preconditions:**
+- Gateway running **without** plugins (all commands from `boat-platform/`):
+  `BOAT_CAN_INTERFACES=vcan0 ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+- `candump vcan0` running
+
+**TestSteps:**
+1. `python3 nodes/pdu_cyclic_publisher.py --iface vcan0`; stop it after a few seconds
+2. `python3 nodes/can_tp_trigger_sender.py --iface vcan0`, then `cansend vcan0 111#05`
+
+**Expected:**
+- Step 1: the node warns `configure_route() failed -- is the pdu_router plugin loaded on this
+  gateway?` and keeps retrying; nothing is sent on `0x100`
+- Step 2: the node reports `no CanTp plugin loaded for iface 'vcan0'` and asks `is the can_tp
+  plugin loaded for vcan0?`; the trigger is dropped with a message and nothing is sent on `0x200`
+- Neither node crashes or exits by itself
+
+---
+
+### TC_WebUIs_018_plugin_nodes_gateway_restart
+
+**TestSets:** [WebUIs], [Error]
+
+**Preconditions:**
+- Gateway running with both plugins, as in TC_WebUIs_012; `candump vcan0` running
+- Both nodes running (from `boat-platform/`):
+  `python3 nodes/pdu_cyclic_publisher.py --iface vcan0`
+  `python3 nodes/can_tp_trigger_sender.py --iface vcan0`
+
+**TestSteps:**
+1. `cansend vcan0 111#05` to confirm that both nodes work
+2. Kill the gateway to simulate a crash: `pkill -9 -x boat_gateway`
+3. Start the gateway again with the same command; leave the nodes alone
+4. Wait 10 s, then send a single trigger: `cansend vcan0 111#05`
+
+**Expected:**
+- Step 1: `200#050001020304CCCC`, and `0x100` appears every ~500 ms
+- Step 2: both nodes keep running and log that they retry or reconnect
+- Step 3: `0x100` comes back by itself
+- Step 4: this first trigger already produces `200#050001020304CCCC`. The node log shows
+  `send() raised (...)` with `FAILED_PRECONDITION`, followed by `reconfiguring and retrying this
+  trigger once`: the restart wiped the session, and the node configured it again

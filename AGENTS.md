@@ -119,7 +119,29 @@ BOAT_CAN_INTERFACES=vcan0 \
 ./build/debug/src/plugins/someip/someip.so,\
 ./build/debug/src/plugins/tcp/tcp.so?{\"iface\":\"eth0\"} \
   ./build/debug/src/gateway/grpc_gateway/boat_gateway
+
+# Ethernet onto a real link (veth pair or physical NIC) needs the raw: prefix
+# and CAP_NET_RAW. The setcap target is opt-in and must be rerun after every
+# rebuild (file capabilities live on the binary's inode).
+sudo ip link add veth0 type veth peer name veth1 && sudo ip link set veth0 up && sudo ip link set veth1 up
+cmake --build --preset debug --target setcap
+BOAT_ETH_INTERFACES=raw:veth0 ./build/debug/src/gateway/grpc_gateway/boat_gateway
 ```
+
+**Ethernet entries: `raw:<ifname>` vs bare name.** Only `raw:<ifname>` opens the Linux
+interface (`RawSocketEthernetDriver`, `AF_PACKET`) — for a veth pair exactly as for a
+physical NIC; it is registered under the bare name, so `--iface veth0` still applies. A
+bare entry (`veth0`, or `veth0:<mcast>:<port>`) selects `VirtualEthernetDriver`: a
+BoAt-to-BoAt UDP multicast bus (default `239.255.0.(N+1):(51000+N)` by position, TTL 1,
+multicast loopback off) on which the name is only a label. Nothing it sends reaches the
+named link or any socket on this host, and nothing injected on the link reaches it — so
+`tcpdump -i veth1` against a bare `veth0` stays empty. Without `CAP_NET_RAW` a `raw:`
+entry fails to open; startup then prints `[Gateway] ERROR: raw Ethernet interface '<if>'
+needs CAP_NET_RAW ... sudo setcap cap_net_raw+ep <this binary's path>` (the driver keeps
+the failing errno in `open_errno()`, rendered by `DescribeRawOpenFailure()`), and
+`EffectiveConfig.warnings` gets the same text with `<gateway binary>` in place of the path,
+since that document must stay byte-identical across hosts. The gateway keeps running
+without the interface. `ENODEV` (no such interface) gets its own message.
 
 TCP's `iface` is a tag on frames it publishes through the gateway's `FrameSink`; it does
 **not** open a second wire path. The plugin's own AF_PACKET socket/RX thread is opt-in with
@@ -266,10 +288,12 @@ Manual verification runbooks for specific feature areas live under `boat-platfor
 repo -- worth being precise about which one is meant:**
 1. `ctest`/`pytest` above -- unit/integration tests of the codebase itself.
 2. `test/*.md` (`test/Structure.md`: TestSuite → TestSet → TestCase) --
-   the **manual**, hand-verified record used for release sign-off; every
-   TestCase's Verdict/Result was produced by an actual human/agent
-   running it against real hardware, not by any script. Never update
-   these verdicts programmatically.
+   the **manual**, hand-verified definitions used for release sign-off. The
+   definitions carry no verdict; what a run observed is recorded per campaign
+   in `test/campaigns/<date>-<name>.yaml` (one verdict + notes per TestCase),
+   produced by an actual human/agent running it against real hardware, not by
+   any script. Never update those verdicts programmatically. Workflow:
+   `tools/TEST_REPORT_HOWTO.md`; tool: `tools/test_report.py`.
 3. `boat test run <manifest.json>` (`boat_cli/test.py` +
    `sdk/python/boat/test/`) -- a separate, **automated** CI-style HIL
    suite runner: `EnvironmentConfig` (gateway/buses/DUT/plugins, JSON,

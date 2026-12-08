@@ -14,11 +14,12 @@ cmake --preset debug && cmake --build --preset debug
 BOAT_ETH_INTERFACES=veth0 \
   build/debug/src/gateway/grpc_gateway/boat_gateway
 
-# Start the gateway (physical Ethernet NICs need raw: prefix + CAP_NET_RAW)
-# Grant the capability once per build instead of running as root — root-owned
-# artifacts under /tmp (trace files, etc.) will otherwise block later
-# non-root runs from writing to the same paths:
-sudo setcap cap_net_raw+ep build/debug/src/gateway/grpc_gateway/boat_gateway
+# Start the gateway (Ethernet onto a real link -- physical NIC or veth pair --
+# needs the raw: prefix + CAP_NET_RAW). Grant the capability once per build
+# instead of running as root — root-owned artifacts under /tmp (trace files,
+# etc.) will otherwise block later non-root runs from writing to the same paths.
+# The opt-in build target runs `sudo setcap` on the binary it just built:
+cmake --build --preset debug --target setcap
 BOAT_ETH_INTERFACES=raw:eth0 \
   build/debug/src/gateway/grpc_gateway/boat_gateway
 ```
@@ -89,11 +90,16 @@ variable:
 # Virtual interface (veth) — no prefix needed
 BOAT_ETH_INTERFACES=veth0 ...
 
-# Physical NIC (raw AF_PACKET) — requires raw: prefix and CAP_NET_RAW.
+# A bare name (veth0 above) is BoAt's UDP-multicast virtual bus: the name is
+# only a label and nothing reaches the Linux link, so tcpdump on the veth peer
+# stays empty. To put frames on a real link -- physical NIC *or* veth pair --
+# use the raw: prefix (AF_PACKET), which requires CAP_NET_RAW.
 # Grant the capability to the binary (preferred — avoids root-owned files
 # under /tmp that block later non-root runs); reapply after every rebuild
 # since setcap is stored on the binary's inode:
-#   sudo setcap cap_net_raw+ep build/debug/src/gateway/grpc_gateway/boat_gateway
+#   cmake --build --preset debug --target setcap
+#   (or: sudo setcap cap_net_raw+ep build/debug/src/gateway/grpc_gateway/boat_gateway)
+# Without it the gateway prints the exact setcap command for its own binary.
 BOAT_ETH_INTERFACES=raw:eth0 ...  # or raw:enx28107b9f2017
 ```
 
@@ -693,4 +699,4 @@ gRPC calls directly.
 | No frames replayed | Check the trace file format. Ensure channel/ID filters are correct. For pcap: only classic pcap (DLT\_EN10MB) is supported, not pcapng. |
 | Ethernet pcap replay: no frames on the wire | Verify the target interface is correct (`--eth-iface eth0` on `boat replay stream`) and that ``--replay-src-ip`` / ``--replay-dst-ip`` were set on the `boat replay import` step. The interface must be up and registered via ``BOAT_ETH_INTERFACES`` — use ``raw:`` prefix for physical NICs (e.g. ``BOAT_ETH_INTERFACES=raw:eth0``), and see the setcap note above instead of running the gateway as root. |
 | `boat trace replay capture.pcap` fails immediately | This command only supports CAN (`.asc`/`.blf`). Use `boat replay import capture.pcap --trace-id <id>` followed by `boat replay stream --trace <id> --eth-iface <iface>`. |
-| Raw socket: Operation not permitted | Physical Ethernet interfaces need ``CAP_NET_RAW``. Grant it once per build with ``sudo setcap cap_net_raw+ep`` on the gateway binary (preferred over running as root — avoids root-owned files under ``/tmp`` blocking later non-root runs). |
+| Raw socket: Operation not permitted | Physical Ethernet interfaces need ``CAP_NET_RAW``. Grant it once per build with ``cmake --build --preset <preset> --target setcap`` (or ``sudo setcap cap_net_raw+ep`` on the gateway binary; the startup error prints the exact command) (preferred over running as root — avoids root-owned files under ``/tmp`` blocking later non-root runs). |

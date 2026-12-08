@@ -137,7 +137,8 @@ Python job deliberately runs from the repo root because `ui/tests` lives there.
 
 **Three different things are called "test" here** — be precise about which you mean:
 `ctest`/`pytest` (tests of the codebase itself); `test/*.md` (the **manual**, hand-verified
-release sign-off record — never update those verdicts programmatically); and
+release sign-off definitions — per-run verdicts live in `test/campaigns/*.yaml`, never
+updated programmatically; see `tools/TEST_REPORT_HOWTO.md`); and
 `boat test run <manifest.json>` (an **automated** CI-style HIL suite runner: an
 `EnvironmentConfig` + a `ManifestConfig` drive `TestSuiteRunner`, which spins up or connects
 to a gateway, runs each test file as a subprocess, and writes JSON/JUnit/HTML reports —
@@ -178,7 +179,15 @@ BOAT_CAN_INTERFACES=vcan0 \
 
 Key env vars (`src/gateway/grpc_gateway/main.cpp` is the authoritative list):
 
-- `BOAT_CAN_INTERFACES` / `BOAT_ETH_INTERFACES` — interfaces to open
+- `BOAT_CAN_INTERFACES` / `BOAT_ETH_INTERFACES` — interfaces to open. An Ethernet entry
+  only touches the Linux link when written `raw:<ifname>` (`RawSocketEthernetDriver`,
+  `AF_PACKET`) — **veth pairs included**. A bare `veth0` is `VirtualEthernetDriver`: UDP
+  multicast (`239.255.0.N:5100N`, TTL 1, loopback off) where the name is only a label, so
+  `tcpdump` on the peer sees nothing. `raw:` needs `CAP_NET_RAW`; grant it with
+  `cmake --build --preset <preset> --target setcap` (opt-in, runs `sudo setcap` on the built
+  binary) and rerun after **every rebuild** — file capabilities live on the inode. When it
+  is missing, startup prints the exact `setcap` command for that binary and records a
+  path-free warning in `EffectiveConfig`.
 - `BOAT_NODE_PLUGINS` — plugins to load
 - `BOAT_NODE_TICK_MS` / `BOAT_NODE_TICK_US` — tick = minimum cycle time (compiled-in default 1ms; `_US` overrides `_MS` when both are set)
 - `BOAT_GRPC_PORT` — default 50051; set to run more than one gateway on a host. The gateway **refuses to start** if the port is taken rather than silently sharing it via gRPC's `SO_REUSEPORT`.

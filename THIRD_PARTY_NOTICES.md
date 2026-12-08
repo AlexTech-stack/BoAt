@@ -66,7 +66,7 @@ carry the LGPL's obligations.
 | [Uvicorn](https://github.com/encode/uvicorn) | `ui/`, `tools/` | BSD-3-Clause |
 | [Pydantic](https://github.com/pydantic/pydantic) | `ui/`, `tools/` | MIT |
 | [Requests](https://github.com/psf/requests) | `ui/`, `admin_gui/` | Apache-2.0 |
-| [PyYAML](https://github.com/yaml/pyyaml) | `ui/`, `admin_gui/` | MIT |
+| [PyYAML](https://github.com/yaml/pyyaml) | `tools/`, `admin_gui/` | MIT |
 | [jsonschema](https://github.com/python-jsonschema/jsonschema) | `tools/pdu_editor.py` | MIT |
 | [PySide6](https://doc.qt.io/qtforpython/) | `admin_gui/` | LGPL-3.0 (or commercial Qt) |
 

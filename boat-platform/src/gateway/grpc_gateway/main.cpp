@@ -377,15 +377,25 @@ int main() {
         if (entry.rfind("raw:", 0) == 0) {
           const std::string name = entry.substr(4);
           auto driver = std::make_unique<boat::hil::RawSocketEthernetDriver>(name);
-          const bool opened = eth_registry.Add(name, std::move(driver));
+          // Open here rather than inside Add(): on failure Add() destroys the
+          // driver, and with it the errno that says *why* (usually a missing
+          // CAP_NET_RAW). Open() is idempotent, so Add() then sees it open.
+          const bool driver_open = driver->Open();
+          const int open_err = driver->open_errno();
+          const bool opened = driver_open && eth_registry.Add(name, std::move(driver));
           effective_config.eth_interfaces.push_back(entry);
           effective_config.eth_interfaces_opened.push_back(opened);
           if (!opened) {
-            std::fprintf(stderr, "[Gateway] Failed to open raw Ethernet interface '%s' "
-                         "(check permissions / interface name)\n", name.c_str());
+            // stderr names this binary's real path so the setcap line can be
+            // pasted as is; the effective config gets the path-free form,
+            // because that document must be byte-identical across hosts.
+            char exe_buf[4096] = {};
+            const ssize_t exe_len = ::readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1);
+            const std::string exe = exe_len > 0 ? std::string(exe_buf, exe_len) : std::string();
+            std::fprintf(stderr, "[Gateway] ERROR: %s\n",
+                         boat::hil::DescribeRawOpenFailure(name, open_err, exe).c_str());
             effective_config.warnings.push_back(
-                "raw Ethernet interface '" + name +
-                "' failed to open (check permissions / interface name)");
+                boat::hil::DescribeRawOpenFailure(name, open_err, ""));
           } else {
             std::fprintf(stderr, "[Gateway] Registered raw Ethernet interface '%s'\n",
                          name.c_str());

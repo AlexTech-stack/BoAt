@@ -22,10 +22,6 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 - CLI reports success
 - `candump` shows exactly one frame: ID `123`, DLC 4, data `AA BB CC DD`
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_CAN_002_receive_frame_subscribe
@@ -42,10 +38,6 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 - The subscriber prints the frame with ID `0x456`, data `DEADBEEF`, iface `vcan0`,
   and a plausible timestamp
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_CAN_003_send_canfd_frame
@@ -61,10 +53,6 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 **Expected:**
 - `candump` shows a CAN FD frame (flags indicate FDF) with a 16-byte payload
 - Bus type `canfd` implies the FD flag — no separate flag argument needed
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -83,10 +71,6 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 - The frame is transmitted with the payload padded/rounded up to the next valid FD
   length (16), not rejected and not truncated
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_CAN_005_extended_29bit_id
@@ -103,10 +87,6 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 - `candump` shows the full 29-bit identifier `1BFC829F` (EFF flag set), not a
   truncated 11-bit ID
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_CAN_006_self_sent_loopback_flag
@@ -114,20 +94,22 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 **TestSets:** [CAN], [Plugins]
 
 **Preconditions:**
-- Gateway running with a test plugin that logs `on_frame` calls including frame flags
-  (any plugin declaring the `can` bus type)
+- Gateway running with the test metadata plugin in CAN-only **publish** mode.
+  It logs each `on_frame` call's iface/flags/can_id and also sends one CAN frame
+  every 100 ticks:
+  `BOAT_NODE_PLUGINS='<build>/src/tests/frame_meta_plugin.so?{"out":"/tmp/can_meta.log","buses":"can","iface":"vcan0","publish_id":"0x123","publish_period_ticks":100,"publish_payload":"AABBCCDD"}'`
+  (single-quote the value so the shell keeps the JSON quotes;
+  `frame_meta_plugin` is built with the test targets)
 
 **TestSteps:**
-1. Have the plugin publish one CAN frame on `vcan0`
-2. Inspect the plugin's log for the frame it receives back (its own echo)
+1. Start the gateway as above; wait ≥ 1 s so at least one publish tick fires
+2. Inspect `/tmp/can_meta.log`
 
 **Expected:**
-- The echoed frame carries `BOAT_CAN_FLAG_SELF_SENT` (0x08), allowing the plugin to
-  distinguish its own transmissions from external wire RX
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- A line `can|vcan0|8|291` appears: flags `8` is `BOAT_CAN_FLAG_SELF_SENT`
+  (0x08), `291` is `0x123`. The plugin's own transmitted frame came back through
+  the registry tagged self-sent; an external wire frame would log flags `0`
+- This lets a plugin distinguish its own transmissions from external RX
 
 ---
 
@@ -145,10 +127,6 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 **Expected:**
 - The frame appears on `vcan0` and NOT on `vcan1` — no cross-bus leakage
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_CAN_008_list_ifaces
@@ -165,10 +143,6 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 **Expected:**
 - Both interfaces listed with their metadata (driver kind, FD capability)
 - JSON variant emits a machine-parseable array with the same content
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -193,13 +167,6 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 - Step 2: fails with Typer's "No such command 'can'" -- the removed `boat can`/`boat eth`
   wrappers must not come back
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-Rewritten for v0.2.0: the old case expected a deprecation warning from a "surviving
-wrapper", but `boat/cmd.py` is not deprecated and prints none, and `boat can` was
-removed outright (CLAUDE.md, invariant 6).
-
 ---
 
 ### TC_CAN_010_high_rate_burst
@@ -207,20 +174,17 @@ removed outright (CLAUDE.md, invariant 6).
 **TestSets:** [CAN], [Performance]
 
 **Preconditions:**
-- `candump vcan0 | wc -l` prepared to count frames
+- `test/fixtures/scripts/can_burst.py` (1000 frames through `FrameNode`)
+- A wire log to count: `candump vcan0 > /tmp/can_burst.log` running
 
 **TestSteps:**
-1. Send 1000 frames in a tight loop via the Python SDK
-   (`FrameNode.send_can("vcan0", 0x100+i%16, ...)`)
-2. Count frames observed by `candump`
+1. `python3 test/fixtures/scripts/can_burst.py --iface vcan0 --count 1000 --start-id 0x100 & boat frame list-ifaces`
+2. Count the frames in `/tmp/can_burst.log`
 
 **Expected:**
-- All 1000 frames arrive on the bus, no drops, gateway remains responsive
-  (`boat frame list-ifaces` still answers during the burst)
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- The script reports `accepted 1000/1000` and exits 0
+- The candump log contains 1000 frames with IDs `0x100..0x10F` and data `AABBCCDD`
+- `boat frame list-ifaces` still answers during the burst
 
 ---
 
@@ -241,7 +205,3 @@ removed outright (CLAUDE.md, invariant 6).
   -- a failed transmit is no longer reported as success (#66)
 - Step 3: `Frame sent: bus_type=can iface=vcan0`, `rc=0`, frame visible in `candump`
 - `boat metrics get` afterwards still lists every `can.vcan0.*` series
-
-**Verdict:** NOT_TESTED
-
-**Result:**

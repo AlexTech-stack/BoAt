@@ -12,7 +12,7 @@ behind, and the affected service stays alive.
 
 | TestCase | Defined in | Failure mode covered |
 |---|---|---|
-| TC_Gateway_006_v7_plugin_rejected | Gateway.md | Outdated plugin ABI rejected at load |
+| TC_Gateway_006_outdated_abi_plugin_rejected | Gateway.md | Outdated plugin ABI rejected at load |
 | TC_Gateway_009_missing_interface_error | Gateway.md | Startup with nonexistent interface |
 | TC_CAN_004_canfd_length_rounding | CAN.md | Invalid CAN FD payload length |
 | TC_Ethernet_004_physical_nic_requires_raw_prefix_and_cap | Ethernet.md | Missing CAP_NET_RAW on physical NIC |
@@ -29,6 +29,8 @@ behind, and the affected service stays alive.
 | TC_CanTp_005_send_without_configuration | CanTp.md | Send on unconfigured CAN-TP session |
 | TC_Plugins_007_nonexistent_so_error | Plugins.md | Missing plugin file |
 | TC_WebUIs_010_ui_behavior_gateway_down | WebUIs.md | UIs with unreachable gateway |
+| TC_WebUIs_017_plugin_nodes_without_plugin | WebUIs.md | Plugin-based nodes without their plugin |
+| TC_WebUIs_018_plugin_nodes_gateway_restart | WebUIs.md | Nodes recover after a gateway crash |
 | TC_Tools_004_pdu_editor_schema_violation | Tools.md | Schema-invalid PDU database |
 | TC_Tools_018_analyzer_invalid_input_errors | Tools.md | Bad paths/formats in analyzers |
 | TC_CLI_004_gateway_unreachable_error | CLI.md | CLI with no gateway |

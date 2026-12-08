@@ -5,8 +5,13 @@ PDU Editor (8087), Trace Analyzer (8088), Trace Editor (8089), Eth Analyzer (809
 and the `dbc2boatjson.py` converter. These must work **without** a running gateway
 except where a test explicitly says otherwise.
 
-Common precondition: tools running (`./start_tools.sh`); sample traces available
-(a CAN `.blf`, an Ethernet `.pcap` with DoIP/SOME/IP traffic, a mixed `.pcapng`).
+Common precondition: files created with `python3 test/fixtures/make_fixtures.py`, then tools
+running (`./start_tools.sh`, from the repository root).
+
+- The `systemtest_*` files are working copies and appear in the tools' file lists: traces are in
+  `traces/`, PDU databases in `boat-platform/config/`. Nothing has to be copied by hand
+- If a case has changed a working copy, run `make_fixtures.py` again to reset it
+- The two analyzers also accept a typed path such as `test/fixtures/eth/capture_rich.pcap`
 
 ---
 
@@ -25,10 +30,6 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
   gateway-connection errors except on explicitly gateway-bound actions
   (e.g. "Push to Gateway")
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Tools_002_tool_navigation_separation
@@ -45,10 +46,6 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 - The nav lists exactly the four standalone tools (Trace Editor, Trace Analyzer,
   Eth Analyzer, PDU Editor) in that order, current page highlighted — no gateway
   UIs mixed in
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -69,10 +66,6 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 - Validation passes against `pdu_db.schema.json`; the file round-trips losslessly;
   `boat db show` can render it
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Tools_004_pdu_editor_schema_violation
@@ -90,10 +83,6 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 - Validation reports the specific violation; saving is possible only where the tool
   permits, and the error message names the offending field
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Tools_005_trace_analyzer_stage1_messages
@@ -104,17 +93,15 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. In the Trace Analyzer (8088), enter the path to the sample `.blf`, run the
-   message-identification stage
+1. In the Trace Analyzer (8088), select `traces/systemtest_analysis.blf` and click
+   "1. Identify Messages"
 
 **Expected:**
-- Per-CAN-ID table with frame counts, DLC, cycle time, Cyclic/Spontaneous
-  classification; totals match the file; duplicate-channel (gateway-relayed) IDs are
-  collapsed to their original channel with the duplicates noted
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- 906 frames and 3 CAN IDs:
+  - `0xA0`: channel 1, 300 frames, DLC 8, 20 ms, Cyclic. The badge "multi-bus" says that it was
+    also seen on channel 2 (300 frames): those are relayed copies and are not counted again
+  - `0xB0`: channel 1, 300 frames, DLC 8, 20 ms, Cyclic
+  - `0x1A0`: channel 1, 6 frames, DLC 1, no cycle time, Spontaneous
 
 ---
 
@@ -123,19 +110,18 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 **TestSets:** [Tools], [TraceAnalysis]
 
 **Preconditions:**
-- Stage 1 completed on a trace known to contain AUTOSAR rolling counters
+- TC_Tools_005 done, its result is still open
 
 **TestSteps:**
-1. Run the counter-detection stage; then the application-signal discovery stage
+1. Click "2. Find AUTOSAR Counters & CRCs" and expand the rows
+2. Click "3. Discover Application Signals" and expand the rows again
 
 **Expected:**
-- Known counters are detected with correct bit positions and wrap behavior;
-  signal discovery yields clustered candidate signals (byte order, signedness,
-  confidence) on the remaining bits; each stage reports its runtime
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- Step 1: `0xA0` has one counter, the checksum `CRC8P01` and the badge `E2E_Profile_1`; `0xB0` has
+  one counter; `0x1A0` has neither
+- Step 2: `0xA0` and `0xB0` each have one additional unsigned signal, whose curve is smooth and
+  not a saw-tooth like the counters; `0x1A0` has one Bool signal
+- Each stage reports its runtime
 
 ---
 
@@ -144,19 +130,18 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 **TestSets:** [Tools], [TraceAnalysis], [PDU]
 
 **Preconditions:**
-- Analysis stages completed
+- TC_Tools_006 done, its result is still open
 
 **TestSteps:**
-1. Export the PDU database JSON from the analyzer
-2. Open the export in the PDU Editor and validate
+1. Click "Export to PDU DB" in the Trace Analyzer
+2. In the PDU Editor (8087), load `systemtest_analysis_pdu_db.json` and validate it
 
 **Expected:**
-- A schema-valid database skeleton containing the discovered messages/signals —
-  directly usable as a starting point in the PDU Editor
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- Step 1: 4 messages are exported to `boat-platform/config/systemtest_analysis_pdu_db.json`:
+  `0xA0` twice (the original on channel 1 and the relayed copy on channel 2), `0xB0` and `0x1A0`
+- Step 2: validation passes. `0xA0` (160) contains an 8-bit checksum at start position 0, a 4-bit
+  counter at 8 and an 8-bit signal at 16; `0xB0` (176) an 8-bit counter at 0 and an 8-bit signal
+  at 16
 
 ---
 
@@ -168,16 +153,13 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. Use the analyzer's Convert action on the sample `.blf`
-2. Open the produced `.trace` in the Trace Editor
+1. In the Trace Analyzer, run "1. Identify Messages" on `traces/systemtest_recording.blf`, then
+   click "Convert & Send to Trace Editor"
+2. In the Trace Editor (8089), load `traces/systemtest_recording.trace`
 
 **Expected:**
-- Conversion writes `<name>.trace` into the Trace Editor's scan location; the editor
-  loads it with the same frame count as the source
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- Step 1: the file is written to `traces/`
+- Step 2: the editor shows 432 frames, as many as the source
 
 ---
 
@@ -189,15 +171,11 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. Analyze a mixed `.pcapng` in the Trace Analyzer (8088)
+1. Analyze `test/fixtures/mixed/mixed.pcapng` in the Trace Analyzer (8088)
 
 **Expected:**
 - CAN records are analyzed normally; Ethernet records are skipped with an explicit
   "skipped N non-CAN frame(s)" note — not an error, not silently missing
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -207,20 +185,25 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 
 **Preconditions:**
 - Common preconditions of this TestSet (see top of file)
+- `traces/systemtest_edited.trace` is unchanged (reset it with `make_fixtures.py`)
 
 **TestSteps:**
-1. In the Trace Editor (8089), load a `.trace`; filter by CAN ID; edit one frame's
-   payload; observe the DLC field
-2. Save; reload the file
+1. In the Trace Editor (8089), select `traces/systemtest_edited.trace` and click Load
+2. Enter `0x101` in the "CAN ID" filter
+3. Click Edit on the remaining frame and shorten the payload to `010102`; observe the DLC field
+4. Still in the dialog, set DLC to `8`
+5. Set the payload to `FF010203` and click Save in the dialog
+6. Click Save in the toolbar, then Load the file again
+7. `cmp -l test/fixtures/mixed/edited.trace traces/systemtest_edited.trace`
 
 **Expected:**
-- Filtering narrows the table client-side; DLC auto-syncs to the edited payload
-  length (mismatch warns in red); the saved file reloads with the edit persisted and
-  all other frames byte-identical
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- Step 1: 7 frames are listed
+- Step 2: `1 / 7 frames shown`
+- Step 3: DLC changes from 4 to 3 by itself
+- Step 4: a red warning says that the DLC (8) is more than the payload (3 bytes)
+- Step 5: DLC is 4 again and the warning is gone
+- Step 6: the frame with ID `0x101` has the payload `FF010203`
+- Step 7: exactly one line is printed (`52   1 377`), so only the edited byte differs
 
 ---
 
@@ -229,7 +212,7 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 **TestSets:** [Tools], [TraceEditor]
 
 **Preconditions:**
-- Common preconditions of this TestSet (see top of file)
+- `traces/systemtest_edited.trace` reset with `make_fixtures.py` and loaded in the Trace Editor
 
 **TestSteps:**
 1. Insert a new frame after an existing one (clone), give it an out-of-order
@@ -239,10 +222,6 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 - Insert/delete update the table and indices correctly; save succeeds but surfaces a
   non-blocking warning about non-monotonic timestamps
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Tools_012_trace_editor_export_pcapng
@@ -250,19 +229,19 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 **TestSets:** [Tools], [TraceEditor], [PCAPNG]
 
 **Preconditions:**
-- A loaded trace containing CAN and Ethernet frames (and, if available, a PDU frame)
+- `traces/systemtest_edited.trace` reset with `make_fixtures.py` and loaded in the Trace Editor
+  (3 CAN, 2 Ethernet, 1 TCP and 1 PDU record)
+- Gateway running (only for step 3)
 
 **TestSteps:**
-1. Click **Export to PCAPNG**, give a filename
-2. Open the export in Wireshark; re-import via `boat replay import`
+1. Click **Export to PCAPNG** and keep the suggested name `systemtest_edited.pcapng`
+2. Open `traces/systemtest_edited.pcapng` in Wireshark
+3. `boat replay import traces/systemtest_edited.pcapng --trace-id tools012`
 
 **Expected:**
-- Export reports CAN/Ethernet counts and skipped TCP/PDU count; the file is
-  Wireshark-valid and re-imports with matching frame counts
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- Step 1: 3 CAN and 2 Ethernet frames are exported, 2 TCP/PDU frames are skipped
+- Step 2: the file opens without an error and shows 5 packets
+- Step 3: `accepted True`, 5 frames
 
 ---
 
@@ -271,7 +250,9 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 **TestSets:** [Tools], [TraceEditor], [Replay]
 
 **Preconditions:**
-- Gateway running (this action is the documented exception to offline operation)
+- Gateway running with `BOAT_CAN_INTERFACES=vcan0` (this action is the documented exception to
+  offline operation)
+- `traces/systemtest_edited.trace` reset with `make_fixtures.py` and loaded in the Trace Editor
 
 **TestSteps:**
 1. Edit a loaded trace (change one payload), **Push to Gateway** with trace id `edited`
@@ -280,10 +261,6 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 **Expected:**
 - Push succeeds via ImportTraceData; the replay reflects the edit (modified payload
   on the bus)
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -295,16 +272,12 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. In the Eth Analyzer (8090), analyze the sample `.pcap`
+1. In the Eth Analyzer (8090), analyze `test/fixtures/eth/capture_rich.pcap`
 
 **Expected:**
 - EtherType/VLAN histograms, MAC/IP node inventory with role hints, UDP flows with
   cyclic/event classification, reconstructed TCP sessions with client/server roles,
   and a DoIP / SOME/IP service catalog — counts consistent with the capture
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -313,19 +286,23 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 **TestSets:** [Tools], [TraceAnalysis]
 
 **Preconditions:**
-- A capture containing AUTOSAR PDU-multiplexed UDP flows
+- Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. Run stage 1; then the AUTOSAR PDU stage
+1. In the Eth Analyzer (8090), analyze `test/fixtures/eth/capture_autosar.pcap` (IPv6)
+2. Click "2. Find AUTOSAR PDU Messages"
+3. Analyze `test/fixtures/eth/capture_rich.pcap` (IPv4) and click "2. Find AUTOSAR PDU Messages"
 
 **Expected:**
-- PDU-multiplex flows are flagged in stage 1; stage 2 produces a per-Header-ID
-  catalog (lengths, samples, sending behavior) with routed duplicates collapsed to
-  the original flow
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- Step 1: 103 frames; all 3 UDP flows are flagged as PDU multiplex. Two are Cyclic with 20 ms, the
+  one from `fd00::20` is Spontaneous
+- Step 2: 3 PDUs:
+  - `0x20001`: 50 frames, 8 bytes, 20 ms, Cyclic. Original flow from N2 (`fd00::10`) to `ff14::1`;
+    the 50 routed copies from N1 (`fd00::1`) to `ff14::2` are listed as eliminated duplicates
+  - `0x20002`: 50 frames, 4 bytes, 20 ms, Cyclic, no duplicates
+  - `0x20003`: 3 frames, 2 bytes, Spontaneous, no duplicates
+- Step 3: the 2 PDUs found in stage 1 (`0x10001` and `0x10002`) are listed with 1 frame and 8 bytes
+  each (#134)
 
 ---
 
@@ -337,17 +314,17 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. Export a results table to CSV; open it
-2. Analyze a mixed `.pcapng` with the Eth Analyzer
+1. In the Eth Analyzer (8090), analyze `test/fixtures/eth/capture_rich.pcap`
+2. Click "CSV" next to the heading "UDP flows" and open the downloaded `udp_flows.csv`
+3. Analyze `test/fixtures/mixed/mixed.pcapng` (20 CAN and 10 Ethernet records)
 
 **Expected:**
-- CSV matches the on-screen table (headers + rows)
-- The pcapng's Ethernet records are analyzed; CAN records are skipped silently
-  (mirror image of TC_Tools_009)
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- Step 1: "Total Frames" shows 12; the "UDP flows" table has 4 rows
+- Step 2: the CSV has one header line and the same 4 flows with the same addresses, ports and
+  frame counts. The columns are split up compared to the page: IP and port are separate, the
+  size is in bytes instead of KB, and the tags are True/False columns
+- Step 3: "Total Frames" shows 10 and there is no error: only the Ethernet records are
+  analyzed, the CAN records are skipped without a message
 
 ---
 
@@ -356,20 +333,17 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 **TestSets:** [Tools], [PDU], [CLI]
 
 **Preconditions:**
-- A representative `.dbc` with messages, signals (Intel + Motorola), multiplexing,
-  value tables, comments, and GenMsgCycleTime attributes
+- `test/fixtures/dbc/sample.dbc`: messages, signals (Intel + Motorola),
+  multiplexing, value tables, comments, and GenMsgCycleTime attributes
 
 **TestSteps:**
-1. `python3 tools/dbc2boatjson.py boat-platform/config/pdu_db.schema.json input.dbc out.json --validate`
-2. Open `out.json` in the PDU Editor; `boat db show --db out.json --msg <MessageName>`
+1. `python3 tools/dbc2boatjson.py boat-platform/config/pdu_db.schema.json test/fixtures/dbc/sample.dbc boat-platform/config/systemtest_pdu_db_sample.json --validate`
+2. Load `systemtest_pdu_db_sample.json` in the PDU Editor
+3. `boat db show --db boat-platform/config/systemtest_pdu_db_sample.json --msg SampleMsg`
 
 **Expected:**
 - Conversion succeeds and passes schema validation; messages/signals/mux/enums/
   comments/cycle times all mapped per the documented table; editor and CLI can read it
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -382,17 +356,13 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 
 **TestSteps:**
 1. In the Trace Analyzer, submit a path that does not exist, then a file with an
-   unsupported suffix (e.g. `.txt`), then (CAN analyzer) a `.pcap`
-2. In the Eth Analyzer, submit a `.blf`
+   unsupported suffix (`test/fixtures/eth/notes.txt`), then (CAN analyzer) `test/fixtures/eth/capture.pcap`
+2. In the Eth Analyzer, submit `test/fixtures/can/recording.blf`
 
 **Expected:**
 - Each case returns a specific, human-readable error (404 file not found / 400
   unsupported format listing supported suffixes / CAN-vs-Ethernet mismatch hint) —
   no stack traces in the UI, service stays up
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -401,19 +371,17 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 **TestSets:** [Tools], [PDU]
 
 **Preconditions:**
-- A `.dbc` with a scaled signal, e.g.
-  `SG_ VehicleSpeed : 0|16@1+ (0.01,0) [0|400] "km/h" Vector__XXX` and an offset signal
-  `SG_ OutsideTemp : 16|8@1+ (0.5,-50) [-50|77.5] "degC" Vector__XXX`
+- `test/fixtures/dbc/sample.dbc`, which contains the scaled signal
+  `SG_ VehicleSpeed : 0|16@1+ (0.01,0) [0|400] "km/h" ECU2` and the offset signal
+  `SG_ OutsideTemp : 16|8@0+ (0.5,-50) [-50|77.5] "degC" ECU2`
 
 **TestSteps:**
-1. Convert with `tools/dbc2boatjson.py` as in TC_Tools_017
-2. Inspect both signals' `Min`/`Max` in the output
+1. `python3 tools/dbc2boatjson.py boat-platform/config/pdu_db.schema.json test/fixtures/dbc/sample.dbc /tmp/tc_tools_019.json --validate`
+2. `grep -E '"(SignalName|Min|Max)"' /tmp/tc_tools_019.json` and find both signals
 
 **Expected:**
-- `VehicleSpeed` Min/Max `0`/`400` and `OutsideTemp` `-50`/`77.5` -- the DBC range is already
-  physical and is passed through unscaled (#11). Before the fix they came out as `0.0/4.0`
-  and `-75.0/-11.25`
+- `VehicleSpeed`: Min `0.0`, Max `400.0`
+- `OutsideTemp`: Min `-50.0`, Max `77.5`
 
-**Verdict:** NOT_TESTED
-
-**Result:**
+Note: these are the ranges from the DBC, which are already physical values. Factor and offset
+must not be applied to them again (regression check for #11).

@@ -11,20 +11,16 @@ Common precondition: gateway running.
 **TestSets:** [Scenario], [CLI]
 
 **Preconditions:**
-- A valid scenario definition file prepared
+- `boat-platform/config/scenarios/example.json` (id `example`)
 
 **TestSteps:**
-1. `boat scenario create ...` with the definition
-2. `boat scenario get` for the created id
+1. `boat scenario create --file boat-platform/config/scenarios/example.json`
+2. `boat scenario get example`
 3. `boat scenario list`
 
 **Expected:**
 - Create succeeds and returns/accepts the scenario id
 - Get returns the same content that was submitted; list contains the id
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -33,17 +29,13 @@ Common precondition: gateway running.
 **TestSets:** [Scenario], [CLI]
 
 **Preconditions:**
-- A syntactically and semantically valid scenario definition
+- `boat-platform/config/scenarios/example.json`
 
 **TestSteps:**
-1. `boat scenario validate` with the definition
+1. `boat scenario validate --file boat-platform/config/scenarios/example.json`
 
 **Expected:**
 - Validation passes with no findings
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -52,20 +44,20 @@ Common precondition: gateway running.
 **TestSets:** [Scenario], [CLI], [Error]
 
 **Preconditions:**
-- A scenario definition with a deliberate error (e.g. reference to an undefined bus
-  or plugin, malformed schedule)
+- `test/fixtures/scenarios/scenario_invalid_semantic.json`: structurally valid, but a
+  fault targets an undeclared signal and a plugin path does not exist
+- `test/fixtures/scenarios/scenario_invalid_structural.json`: missing a required
+  field (`duration_ticks`)
 
 **TestSteps:**
-1. `boat scenario validate` with the broken definition
-2. Attempt `boat scenario create` with it
+1. `boat scenario validate --file test/fixtures/scenarios/scenario_invalid_semantic.json`
+2. `boat scenario create --file test/fixtures/scenarios/scenario_invalid_structural.json`
 
 **Expected:**
-- Validate reports the specific problem (actionable message, not a stack trace)
-- Create is rejected or the scenario is unusable with the same diagnostic
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- Step 1: reports each specific issue and `valid=false` — `fault ... references
+  undeclared signal '...'` and `plugin not found: '...'` — with no stack trace
+- Step 2: rejected with the structural parse error (missing required field), and the
+  scenario is not stored
 
 ---
 
@@ -74,20 +66,17 @@ Common precondition: gateway running.
 **TestSets:** [Scenario], [CLI]
 
 **Preconditions:**
-- A scenario exists that is not referenced by a running simulation
+- A scenario exists that no simulation uses:
+  `boat scenario create --file test/fixtures/scenarios/example_b.json`
 
 **TestSteps:**
-1. `boat scenario delete` for the id
+1. `boat scenario delete example_b`
 2. `boat scenario list`
-3. `boat sim create --scenario <deleted-id>`
+3. `boat sim create --scenario example_b`
 
 **Expected:**
 - Scenario disappears from the list; creating a simulation from it now fails with a
   clear error
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -105,7 +94,3 @@ Common precondition: gateway running.
 **Expected:**
 - A scenario definition is generated; it passes validation (or the failure is in the
   generated content, clearly reported by validate — not a crash in the tooling)
-
-**Verdict:** NOT_TESTED
-
-**Result:**

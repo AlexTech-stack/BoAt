@@ -10,3 +10,5 @@ uvicorn
 pydantic
 # tools/pdu_editor.py validates PDU databases against the JSON schema.
 jsonschema
+# tools/test_report.py reads and writes the system test campaigns.
+PyYAML>=6.0

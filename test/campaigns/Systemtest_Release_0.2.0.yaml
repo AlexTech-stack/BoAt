@@ -1,0 +1,332 @@
+campaign: Systemtest_Release_0.2.0
+date: '2026-11-25'
+product_version: 0.2.0
+operator: Alexander Guenther
+results:
+  - id: TC_Gateway_001_start_with_vcan
+    verdict: OK
+  - id: TC_Gateway_002_start_with_multiple_interfaces
+    verdict: OK
+  - id: TC_Gateway_003_driver_selection_physical_vs_virtual
+    verdict: OK
+  - id: TC_Gateway_004_start_with_ethernet_interface
+    verdict: OK
+  - id: TC_Gateway_005_node_plugin_loading_with_json_config
+    verdict: OK
+  - id: TC_Gateway_006_outdated_abi_plugin_rejected
+    verdict: OK
+    notes: '[Gateway]   - plugin ''./build/debug/src/tests/stale_abi_plugin.so'' failed to load: Plugin ABI version mismatch (8 != 9)'
+  - id: TC_Gateway_007_tick_interval_configuration
+    verdict: OK
+  - id: TC_Gateway_008_graceful_shutdown
+    verdict: OK
+  - id: TC_Gateway_009_missing_interface_error
+    verdict: OK
+  - id: TC_Gateway_010_configurable_grpc_port
+    verdict: OK
+  - id: TC_Gateway_011_refuses_duplicate_port_binding
+    verdict: OK
+  - id: TC_Gateway_012_same_port_restart_after_active_connection
+    verdict: OK
+  - id: TC_Gateway_013_effective_config_dump_and_show
+    verdict: OK
+  - id: TC_Gateway_014_tls_and_mtls
+    verdict: OK
+    notes: 'step 5 prints a full traceback around TlsConfigError, boat_cli/main.py constructs BoAtClient outside the top-level grpc.RpcError handler. Functionally correct, but it should print a one-line error and exit 1. '
+  - id: TC_CAN_001_send_frame_cli
+    verdict: OK
+  - id: TC_CAN_002_receive_frame_subscribe
+    verdict: NOK
+    notes: No timestamp, payload not in capital letters
+  - id: TC_CAN_003_send_canfd_frame
+    verdict: OK
+  - id: TC_CAN_004_canfd_length_rounding
+    verdict: OK
+  - id: TC_CAN_005_extended_29bit_id
+    verdict: OK
+  - id: TC_CAN_006_self_sent_loopback_flag
+    verdict: OK
+  - id: TC_CAN_007_multi_bus_isolation
+    verdict: OK
+  - id: TC_CAN_008_list_ifaces
+    verdict: OK
+  - id: TC_CAN_009_pdu_db_oneshot_send
+    verdict: NOK
+    notes: https://github.com/AlexTech-stack/BoAt/issues/119
+  - id: TC_CAN_010_high_rate_burst
+    verdict: OK
+  - id: TC_CAN_011_tx_failure_reported
+    verdict: OK
+  - id: TC_Ethernet_001_send_frame_cli
+    verdict: OK
+  - id: TC_Ethernet_002_subscribe
+    verdict: NOK
+    notes: src/dst MAC is not shown
+  - id: TC_Ethernet_003_mixed_subscribe_can_and_eth
+    verdict: OK
+  - id: TC_Ethernet_004_physical_nic_requires_raw_prefix_and_cap
+    verdict: OK
+  - id: TC_Ethernet_005_self_sent_flag
+    verdict: OK
+  - id: TC_Ethernet_006_tcp_send_unimplemented
+    verdict: NOT_TESTED
+  - id: TC_Simulation_001_create_and_start
+    verdict: OK
+  - id: TC_Simulation_002_pause_resume
+    verdict: OK
+  - id: TC_Simulation_003_step_exact_ticks
+    verdict: OK
+  - id: TC_Simulation_004_stop_and_cleanup
+    verdict: OK
+  - id: TC_Simulation_005_list_and_watch
+    verdict: NOK
+    notes: 'tick is shown, but not contantly updated: sim-6164101674393297716 │ 48163 │ 3. Tested on Ptyxis terminal'
+  - id: TC_Simulation_006_determinism_same_seed_identical
+    verdict: OK
+  - id: TC_Simulation_007_different_seed_differs
+    verdict: OK
+  - id: TC_Simulation_008_invalid_scenario_error
+    verdict: OK
+  - id: TC_Simulation_009_fault_inject_and_list
+    verdict: OK
+  - id: TC_Simulation_010_fault_inject_validation
+    verdict: OK
+  - id: TC_Simulation_011_one_live_session
+    verdict: OK
+  - id: TC_Simulation_012_reset_rewinds_tick
+    verdict: OK
+  - id: TC_Scenario_001_create_and_get
+    verdict: OK
+    notes: 'used scenario in: boat scenario create --file boat-platform/config/scenarios/example.json'
+  - id: TC_Scenario_002_validate_valid
+    verdict: OK
+    notes: 'validated scenario: --file boat-platform/config/scenarios/example.json'
+  - id: TC_Scenario_003_validate_invalid
+    verdict: OK
+  - id: TC_Scenario_004_delete
+    verdict: NOK
+    notes: scenario is not deleted. Simulation can be created via --scenario id
+  - id: TC_Scenario_005_ai_generated_scenario
+    verdict: NOT_TESTED
+  - id: TC_Replay_001_direct_can_replay_blf
+    verdict: OK
+  - id: TC_Replay_002_direct_channel_mapping
+    verdict: OK
+  - id: TC_Replay_003_direct_channel_and_id_filter
+    verdict: OK
+  - id: TC_Replay_004_direct_speed_control
+    verdict: OK
+  - id: TC_Replay_005_direct_loop_mode
+    verdict: OK
+  - id: TC_Replay_006_direct_rejects_pcap
+    verdict: OK
+  - id: TC_Replay_007_direct_pcapng_can_extraction
+    verdict: OK
+  - id: TC_Replay_008_import_blf_frame_count
+    verdict: OK
+  - id: TC_Replay_009_server_side_can_stream
+    verdict: OK
+  - id: TC_Replay_010_pause_resume_seek_stop
+    verdict: OK
+  - id: TC_Replay_011_repeat_without_reimport
+    verdict: OK
+  - id: TC_Replay_012_eth_pcap_import_global_ip_rewrite
+    verdict: OK
+  - id: TC_Replay_013_eth_ip_map_and_filter
+    verdict: OK
+  - id: TC_Replay_014_eth_ethertype_protocol_port_filters
+    verdict: OK
+  - id: TC_Replay_015_eth_ipv6_and_icmpv6
+    verdict: OK
+  - id: TC_Replay_016_eth_mac_map_playback_time
+    verdict: OK
+  - id: TC_Replay_017_import_mixed_pcapng
+    verdict: OK
+  - id: TC_Replay_018_export_trace_to_pcapng
+    verdict: OK
+  - id: TC_Replay_019_export_skips_tcp_pdu
+    verdict: OK
+  - id: TC_Replay_021_import_unsupported_format
+    verdict: OK
+  - id: TC_Replay_022_import_corrupt_pcapng
+    verdict: OK
+  - id: TC_Replay_023_import_larger_than_4mib
+    verdict: OK
+  - id: TC_Replay_024_trace_id_validation
+    verdict: OK
+  - id: TC_Replay_025_pause_resume_no_burst
+    verdict: OK
+  - id: TC_Replay_026_unknown_ids_clean_error
+    verdict: OK
+  - id: TC_PDU_001_route_and_send
+    verdict: OK
+  - id: TC_PDU_002_cyclic_transmission_schedule
+    verdict: OK
+  - id: TC_PDU_003_remove_route_stops_transmission
+    verdict: OK
+  - id: TC_PDU_004_ipdu_group_enable_disable
+    verdict: OK
+  - id: TC_PDU_005_subscribe
+    verdict: OK
+  - id: TC_PDU_006_signal_packing_from_database
+    verdict: NOK
+    notes: 1. Commander let user only select databases only from config folder. pdu_db_mixed_signals.json has other path. 2 Selected Message is not observed on vcan.
+  - id: TC_PDU_007_db_inspection_cli
+    verdict: NOK
+    notes: boat db list returns a TypeError as it expects a integer not a string
+  - id: TC_PDU_008_grpc_delegation_to_plugin
+    verdict: OK
+  - id: TC_PDU_009_frame_send_pdu_dispatch
+    verdict: OK
+  - id: TC_PDU_010_e2e_metadata_roundtrip
+    verdict: NOK
+    notes: 'AttributeError: ''list'' object has no attribute ''get'''
+  - id: TC_CanTp_001_configure_session
+    verdict: OK
+  - id: TC_CanTp_002_single_frame_send
+    verdict: OK
+  - id: TC_CanTp_003_multi_frame_segmentation
+    verdict: OK
+  - id: TC_CanTp_004_always_on_reception
+    verdict: OK
+  - id: TC_CanTp_005_send_without_configuration
+    verdict: OK
+  - id: TC_CanTp_006_n_bs_timeout
+    verdict: OK
+  - id: TC_CanTp_007_n_cr_timeout
+    verdict: OK
+  - id: TC_CanTp_008_extended_addressing
+    verdict: OK
+  - id: TC_CanTp_009_mixed_addressing_disambiguation
+    verdict: OK
+  - id: TC_CanTp_010_configure_rejects_ambiguous_target_addr
+    verdict: OK
+  - id: TC_CanTp_011_configure_rejects_busy_session
+    verdict: OK
+  - id: TC_CanTp_012_29bit_normal_fixed_addressing
+    verdict: OK
+  - id: TC_CanTp_013_can_fd_brs
+    verdict: OK
+  - id: TC_CanTp_014_pad_byte_configurable
+    verdict: OK
+  - id: TC_CanTp_015_subscribe_errors
+    verdict: INCONCLUSIVE
+    notes: Testcase needs adaption
+  - id: TC_CanTp_016_ff_dl_4095_limit
+    verdict: OK
+  - id: TC_CanTp_017_malformed_flow_control
+    verdict: OK
+  - id: TC_Plugins_001_register_list_info_unload
+    verdict: OK
+  - id: TC_Plugins_002_json_config_applied
+    verdict: INCONCLUSIVE
+    notes: json reaches plugin, however no load-time error when using malformed JSON. It just gets ignored. Check expectation
+  - id: TC_Plugins_003_declared_buses_filtering
+    verdict: OK
+  - id: TC_Plugins_004_publish_path_through_frame_sink
+    verdict: OK
+    notes: works only if plugin is started together with gateway, when plugin is registered in running gw it does not send
+  - id: TC_Plugins_005_dual_manager_independence
+    verdict: OK
+  - id: TC_Plugins_006_replayed_frames_reach_plugins
+    verdict: OK
+  - id: TC_Plugins_007_nonexistent_so_error
+    verdict: OK
+    notes: Error is shown as expected
+  - id: TC_WebUIs_001_all_uis_reachable
+    verdict: OK
+  - id: TC_WebUIs_002_shared_navigation
+    verdict: OK
+  - id: TC_WebUIs_003_launcher_interface_creation
+    verdict: OK
+  - id: TC_WebUIs_004_launcher_gateway_lifecycle
+    verdict: OK
+    notes: 'Testcase is ok. Issue found: A database is autoimported when (re)loading webpage + interfaces are autocreated.'
+  - id: TC_WebUIs_005_dashboard_live_frames
+    verdict: NOK
+    notes: only every second message appears in the live CAN trace
+  - id: TC_WebUIs_006_nodes_start_stop
+    verdict: OK
+  - id: TC_WebUIs_007_commander_raw_send
+    verdict: OK
+  - id: TC_WebUIs_008_commander_pdu_composed_send
+    verdict: OK
+    notes: interface for mixedSignals message is defined to be sent to Test_CAN. Therefore gw has to be started here wit the same database (or Test_CAN shall be available)
+  - id: TC_WebUIs_009_debug_grpc_inspector
+    verdict: NOK
+    notes: No RPCs observed in debug Traffic Inspector
+  - id: TC_WebUIs_010_ui_behavior_gateway_down
+    verdict: OK
+  - id: TC_WebUIs_011_node_gateway_restart_resilience
+    verdict: OK
+  - id: TC_WebUIs_012_plugin_based_nodes
+    verdict: NOT_TESTED
+    notes: testcase too long and not proper described. Needs rework
+  - id: TC_WebUIs_013_loopback_bind_by_default
+    verdict: OK
+  - id: TC_WebUIs_014_dashboard_metrics_panel
+    verdict: NOK
+    notes: no highlighting, tick is always 0 value is most 0 simetimes -1
+  - id: TC_Tools_001_tools_work_offline
+    verdict: OK
+  - id: TC_Tools_002_tool_navigation_separation
+    verdict: OK
+  - id: TC_Tools_003_pdu_editor_create_validate_save
+    verdict: NOK
+    notes: 'validation fails via: ''1'' is not of type ''integer'' (path: messages → 0 → signals → 1 → ByteOrder) ans Signals disapper from TC_Tools_003.json'
+  - id: TC_Tools_004_pdu_editor_schema_violation
+    verdict: NOK
+    notes: 'also error: ''1'' is not of type ''integer'' (path: messages → 0 → signals → 3 → ByteOrder)'
+  - id: TC_Tools_005_trace_analyzer_stage1_messages
+    verdict: OK
+  - id: TC_Tools_006_trace_analyzer_counters_and_signals
+    verdict: OK
+  - id: TC_Tools_007_trace_analyzer_pdu_db_export
+    verdict: OK
+    notes: however it is not possible to name the databse.
+  - id: TC_Tools_008_trace_analyzer_convert_to_trace
+    verdict: OK
+    notes: loading and handling is very slow
+  - id: TC_Tools_009_trace_analyzer_pcapng_input
+    verdict: OK
+  - id: TC_Tools_010_trace_editor_load_filter_edit_save
+    verdict: OK
+    notes: edited.trace has to be copied first to /tmp folder. only /tmp folder and ..../config/.. folders are alowed paths to browse. TC needs adaption
+  - id: TC_Tools_011_trace_editor_insert_delete_warnings
+    verdict: OK
+  - id: TC_Tools_012_trace_editor_export_pcapng
+    verdict: OK
+  - id: TC_Tools_013_trace_editor_push_to_gateway
+    verdict: OK
+  - id: TC_Tools_014_eth_analyzer_full_analysis
+    verdict: OK
+  - id: TC_Tools_015_eth_analyzer_autosar_pdu_stage
+    verdict: OK
+  - id: TC_Tools_016_eth_analyzer_csv_export_and_pcapng
+    verdict: NOT_TESTED
+    notes: test is confusing
+  - id: TC_Tools_017_dbc2boatjson_conversion
+    verdict: NOK
+    notes: boat db show crashes
+  - id: TC_Tools_018_analyzer_invalid_input_errors
+    verdict: OK
+  - id: TC_Tools_019_dbc2boatjson_minmax_unscaled
+    verdict: OK
+    notes: No idea what the last sentence has to do with the expected result of this tc
+  - id: TC_CLI_001_help_all_subcommands
+    verdict: OK
+  - id: TC_CLI_002_host_flag
+    verdict: OK
+  - id: TC_CLI_003_json_mode
+    verdict: OK
+  - id: TC_CLI_004_gateway_unreachable_error
+    verdict: OK
+  - id: TC_CLI_005_invalid_argument_handling
+    verdict: OK
+  - id: TC_CLI_006_system_test_runner
+    verdict: OK
+  - id: TC_CLI_007_ai_assistants
+    verdict: NOT_TESTED
+    notes: no AI test for now
+  - id: TC_CLI_008_boat_host_env_var
+    verdict: OK

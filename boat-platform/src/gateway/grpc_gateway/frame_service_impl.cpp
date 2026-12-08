@@ -224,14 +224,20 @@ static grpc::Status PublishFrame(GatewayContext& ctx, const boat::v1::Frame& pf)
     const auto& em = pf.eth();
     const auto& sip = em.src_ip();
     const auto& dip = em.dst_ip();
-    if (!sip.empty() || !dip.empty()) {
-      const bool v4 = em.ip_version() == 4 && sip.size() == 4 && dip.size() == 4;
-      const bool v6 = em.ip_version() == 6 && sip.size() == 16 && dip.size() == 16;
-      if (!v4 && !v6) {
-        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
-                            "Ethernet IP fields must be 4 bytes for IPv4 or "
-                            "16 bytes for IPv6, matching ip_version");
-      }
+    // Validate each supplied address on its own: the two sides are independent
+    // metadata, and a caller that only knows the destination (the CLI's
+    // --dst-ip, without a --src-ip) is legitimate. Requiring both together
+    // rejected such a frame even though ProtoToFrame handles a missing side.
+    const uint8_t version = em.ip_version();
+    const auto valid_ip = [version](const std::string& ip) {
+      if (ip.empty()) return true;
+      return (version == 4 && ip.size() == 4) ||
+             (version == 6 && ip.size() == 16);
+    };
+    if (!valid_ip(sip) || !valid_ip(dip)) {
+      return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                          "Ethernet IP fields must be 4 bytes for IPv4 or "
+                          "16 bytes for IPv6, matching ip_version");
     }
   }
 
@@ -288,14 +294,24 @@ FrameServiceImpl::FrameServiceImpl(GatewayContext& ctx) : ctx_(ctx) {}
 grpc::Status FrameServiceImpl::SendFrame(grpc::ServerContext*,
                                          const boat::v1::SendFrameRequest* request,
                                          boat::v1::SendFrameResponse* response) {
-  const grpc::Status status = PublishFrame(ctx_, request->frame());
-
   // An unrecognised bus type has always been reported in-band as accepted=false
-  // rather than as an RPC error; keep that contract for existing callers.
-  if (status.error_code() == grpc::StatusCode::INVALID_ARGUMENT) {
-    response->set_accepted(false);
-    return grpc::Status::OK;
+  // rather than as an RPC error; keep that contract for existing callers. Only
+  // that case is masked: any other INVALID_ARGUMENT (malformed CAN shape or IP
+  // metadata) now reaches the caller as an RPC error, so the CLI shows the
+  // actual reason instead of a generic "unrecognized bus type or no handler".
+  switch (request->frame().bus_type()) {
+    case boat::v1::Frame::CAN:
+    case boat::v1::Frame::CANFD:
+    case boat::v1::Frame::ETHERNET:
+    case boat::v1::Frame::TCP:
+    case boat::v1::Frame::PDU:
+      break;
+    default:
+      response->set_accepted(false);
+      return grpc::Status::OK;
   }
+
+  const grpc::Status status = PublishFrame(ctx_, request->frame());
   if (!status.ok()) return status;
 
   response->set_accepted(true);

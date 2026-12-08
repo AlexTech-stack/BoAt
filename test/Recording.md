@@ -4,8 +4,15 @@ System-level tests for trace recording via the CLI (`boat trace start/stop/statu
 and the Recorder web UI (port 8083), across all supported output formats.
 
 Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
-`BOAT_ETH_INTERFACES=veth0`; Recorder UI running (`python3 ui/recorder.py`);
-a traffic generator available (e.g. `cansend` in a loop or a running simulation).
+`BOAT_ETH_INTERFACES=raw:veth0` with `CAP_NET_RAW` (a plain `veth0` entry is the
+UDP-multicast virtual driver and never opens the veth link — see `Ethernet.md`);
+Recorder UI running (`python3 ui/recorder.py`); a traffic generator available
+(e.g. `cansend` in a loop or a running simulation).
+
+"Generate Ethernet traffic" below means, unless a case says otherwise, 10 frames
+injected from outside the gateway onto the veth peer, so the recording captures
+real wire RX rather than only the gateway's own echoes:
+`for i in $(seq 10); do sudo python3 test/fixtures/eth/send_raw_frame.py --iface veth1 --src 02:00:00:00:00:01 --dst 02:00:00:00:00:02 --ethertype 0x88B5 --data DEADBEEF; done`
 
 ---
 
@@ -19,16 +26,13 @@ a traffic generator available (e.g. `cansend` in a loop or a running simulation)
 **TestSteps:**
 1. `boat trace start --format pcapng --buses vcan0 --eth veth0`
 2. Generate CAN traffic (`cansend vcan0 123#AABB` × 20) and Ethernet traffic
+   (10 frames on `veth1`, see top of file)
 3. `boat trace stop`; locate the produced `.pcapng`
 
 **Expected:**
 - One `.pcapng` file containing both CAN and Ethernet frames on one timeline
   (two interface blocks); frame counts match the generated traffic
 - File opens in Wireshark with correctly decoded CAN IDs
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -46,10 +50,6 @@ a traffic generator available (e.g. `cansend` in a loop or a running simulation)
 - A valid `.asc` file readable by python-can/Vector tooling with all 20 frames,
   correct IDs, channels, and timestamps
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Recording_003_cli_record_blf
@@ -65,10 +65,6 @@ a traffic generator available (e.g. `cansend` in a loop or a running simulation)
 
 **Expected:**
 - A valid `.blf` with all frames; the FD frame retains FDF/BRS flags
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -86,10 +82,6 @@ a traffic generator available (e.g. `cansend` in a loop or a running simulation)
 **Expected:**
 - Two files are produced (`*_can.pcap` with DLT_CAN_SOCKETCAN, `*_eth.pcap` with
   DLT_EN10MB) — classic pcap cannot mix link types; both open in Wireshark
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -111,10 +103,6 @@ a traffic generator available (e.g. `cansend` in a loop or a running simulation)
 - After stop it moves to history with file name + size; the downloaded file contains
   the recorded frames
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Recording_006_ui_format_validation
@@ -133,10 +121,6 @@ a traffic generator available (e.g. `cansend` in a loop or a running simulation)
 - Step 2: Ethernet checkboxes are disabled for CAN-only formats (ASC/BLF), enabled
   for PCAP/PCAPNG
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Recording_007_signals_sidecar_jsonl
@@ -152,10 +136,6 @@ a traffic generator available (e.g. `cansend` in a loop or a running simulation)
 **Expected:**
 - A `_bus.jsonl` sidecar exists next to the trace, one JSON object per signal with
   timestamp, name, type, value
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -176,10 +156,6 @@ a traffic generator available (e.g. `cansend` in a loop or a running simulation)
 - The replayed sequence on `vcan1` matches the originally generated sequence
   frame-for-frame — full record → import → replay round trip
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Recording_009_asc_blf_without_python_can
@@ -196,7 +172,3 @@ a traffic generator available (e.g. `cansend` in a loop or a running simulation)
 **Expected:**
 - ASC/BLF: clean error stating python-can is required (HTTP 500 with message, no crash)
 - PCAPNG: works — it has no third-party dependency
-
-**Verdict:** NOT_TESTED
-
-**Result:**

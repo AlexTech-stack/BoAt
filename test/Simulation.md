@@ -2,8 +2,10 @@
 
 System-level tests for the simulation lifecycle and the determinism guarantee.
 
-Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0`; at least one
-valid scenario available (`boat scenario list`).
+Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0`; the
+`test/fixtures/scenarios/` files are available and the test-only plugins are
+built (`cmake --build --preset debug`, giving
+`build/debug/src/tests/traffic_plugin.so`).
 
 ---
 
@@ -12,20 +14,18 @@ valid scenario available (`boat scenario list`).
 **TestSets:** [Simulation], [CLI]
 
 **Preconditions:**
-- Scenario `my_scenario` exists
+- `test/fixtures/scenarios/scenario_traffic.json` available (its
+  `traffic_plugin.so` publishes one CAN frame every 100 ticks on `vcan0`)
 
 **TestSteps:**
-1. `boat sim create --scenario my_scenario` (note the returned simulation id)
-2. `boat sim start <id>`
-3. `boat sim state <id>`
+1. `boat scenario create --file test/fixtures/scenarios/scenario_traffic.json`
+2. `boat sim create --scenario scenario_traffic` (note the returned simulation id)
+3. `boat sim start <id>`
+4. `boat sim state <id>`
 
 **Expected:**
 - Create returns a simulation id; state transitions IDLE → RUNNING
 - Scenario-declared traffic appears on the bus (`candump vcan0`)
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -34,7 +34,7 @@ valid scenario available (`boat scenario list`).
 **TestSets:** [Simulation], [CLI]
 
 **Preconditions:**
-- A running simulation producing cyclic traffic
+- A running simulation from `scenario_traffic` (its plugin publishes every 100 ticks)
 
 **TestSteps:**
 1. `boat sim pause <id>` — watch `candump vcan0`
@@ -44,10 +44,6 @@ valid scenario available (`boat scenario list`).
 - While paused: no simulation traffic on the bus, state = PAUSED
 - After resume: traffic continues, state = RUNNING
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Simulation_003_step_exact_ticks
@@ -55,7 +51,7 @@ valid scenario available (`boat scenario list`).
 **TestSets:** [Simulation], [CLI], [Determinism]
 
 **Preconditions:**
-- A paused simulation whose scenario sends one frame every N ticks
+- A paused simulation from `scenario_traffic` (the plugin's `period_ticks` is 100)
 
 **TestSteps:**
 1. `boat sim step <id> --ticks 500`
@@ -63,11 +59,9 @@ valid scenario available (`boat scenario list`).
 
 **Expected:**
 - Exactly the number of frames corresponding to 500 ticks is emitted, then the
-  simulation is paused again — no free-running drift
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+  simulation is paused again — no free-running drift. With `period_ticks: 100`
+  that is `floor((T+500)/100) - floor(T/100)` frames, where `T` is the tick the
+  simulation was paused at (5 or 6 unless `T` is a multiple of 100)
 
 ---
 
@@ -87,10 +81,6 @@ valid scenario available (`boat scenario list`).
 - Simulation transitions to STOPPED and disappears from (or is marked stopped in) the list
 - Simulation-scoped plugins are torn down; always-on node plugins remain loaded
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Simulation_005_list_and_watch
@@ -108,32 +98,30 @@ valid scenario available (`boat scenario list`).
 - List shows both simulations with correct states
 - Watch streams live state/tick updates until interrupted with Ctrl+C
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
-### TC_Simulation_006_determinism_same_seed_bit_identical
+### TC_Simulation_006_determinism_same_seed_identical
 
 **TestSets:** [Simulation], [Determinism]
 
 **Preconditions:**
-- A scenario with seeded randomness (e.g. fault injection or randomized payloads)
-- Recorder available
+- Gateway running; CLI + SDK installed
+- `boat-platform/config/scenarios/example.json` available (declares `vehicle.speed`)
+- `test/fixtures/scripts/determinism_probe.py`: uploads a copy of the scenario with the
+  requested seed, injects a seeded `noise` fault on `vehicle.speed`, then steps the paused
+  simulation one tick at a time and injects a fixed signal value at each tick, recording
+  every `(tick, name, value)` the gateway emits
 
 **TestSteps:**
-1. Run the scenario with seed S while recording all traffic to a trace file; stop
-2. Reset, run the identical scenario with the same seed S recording to a second file
-3. Compare the two recordings' frame sequences (IDs, payloads, tick order)
+1. `python3 test/fixtures/scripts/determinism_probe.py --seed 1234 --ticks 32 --out run1.jsonl`
+2. Repeat with the same seed: `--out run2.jsonl`
+3. Compare the two recordings
 
 **Expected:**
-- Both runs produce an identical frame sequence — same frames, same payloads, same
-  order (timestamps may differ in wall clock but not in tick placement)
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- Both runs produce an identical `(tick, name, value)` sequence — the gateway's per-tick
+  PRNG reseed makes the seeded noise reproducible (wall-clock timing is irrelevant because
+  the probe advances ticks explicitly with `StepSimulation`)
+- This is the signal-event guarantee; it does not require a frame recorder
 
 ---
 
@@ -142,20 +130,17 @@ valid scenario available (`boat scenario list`).
 **TestSets:** [Simulation], [Determinism]
 
 **Preconditions:**
-- Same scenario as TC_Simulation_006
+- Same gateway, scenario and probe script as TC_Simulation_006
 
 **TestSteps:**
-1. Run the scenario with seed S1, record
-2. Run the scenario with seed S2 ≠ S1, record
+1. `python3 test/fixtures/scripts/determinism_probe.py --seed 1234 --ticks 32 --out run1.jsonl`
+2. `python3 test/fixtures/scripts/determinism_probe.py --seed 4321 --ticks 32 --out run2.jsonl`
 3. Compare the recordings
 
 **Expected:**
-- The runs differ (sanity check that the seed actually influences behavior — guards
-  against a determinism test that trivially passes because nothing is random)
-
-**Verdict:** NOT_TESTED
-
-**Result:**
+- The runs differ (at least one `(tick, value)` pair changes) — sanity check that the
+  seed actually influences the noise stream, guarding against a determinism test that
+  passes trivially because nothing is random
 
 ---
 
@@ -172,10 +157,6 @@ valid scenario available (`boat scenario list`).
 **Expected:**
 - A clear error naming the unknown scenario; no simulation is created
   (`boat sim list` unchanged)
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -198,10 +179,6 @@ valid scenario available (`boat scenario list`).
 - Step 4: lists every injected fault with type, window, magnitude and delay
 - Aliases are accepted and map to the same wire type: `corruption` = `noise`,
   `drop`/`packet-drop` = `dropout`
-
-**Verdict:** NOT_TESTED
-
-**Result:**
 
 ---
 
@@ -227,10 +204,6 @@ valid scenario available (`boat scenario list`).
   4. `RPC error [INVALID_ARGUMENT]: delay_ticks must be greater than zero for a delay fault`
   5. `RPC error [INVALID_ARGUMENT]: magnitude must be finite`
 
-**Verdict:** NOT_TESTED
-
-**Result:**
-
 ---
 
 ### TC_Simulation_011_one_live_session
@@ -238,8 +211,8 @@ valid scenario available (`boat scenario list`).
 **TestSets:** [Simulation], [Error]
 
 **Preconditions:**
-- Two scenarios uploaded: `boat scenario create --file boat-platform/config/scenarios/example.json`,
-  and a copy with `"id": "example_b"`
+- Two scenarios uploaded: `boat scenario create --file boat-platform/config/scenarios/example.json`
+  and `boat scenario create --file test/fixtures/scenarios/example_b.json`
 
 **TestSteps:**
 1. `boat sim create --scenario example` (note id A), `boat sim create --scenario example_b` (id B)
@@ -253,13 +226,6 @@ valid scenario available (`boat scenario list`).
   before starting another`, `rc=1`
 - Step 4: both rows report the one live session's state (they share one `SimulationContext`)
 - Step 5: B starts
-
-**Verdict:** NOT_TESTED
-
-**Result:**
-`boat sim state`/`list` print the state as its `common.proto` enum number (1 = IDLE,
-2 = RUNNING, 3 = PAUSED, 4 = STOPPED, 5 = ERROR), not its name, although the help text says
-IDLE/RUNNING/PAUSED/STOPPED. Known; recorded as a v0.2.0 finding.
 
 ---
 
@@ -280,7 +246,3 @@ IDLE/RUNNING/PAUSED/STOPPED. Known; recorded as a v0.2.0 finding.
 - Step 2: tick in the hundreds or more, `"state": 2` (RUNNING)
 - Step 4: `"tick": 0`, `"state": 1` (IDLE) right after reset; after start the tick counts up from 0 again
   with no `tick must be monotonically increasing` INTERNAL error
-
-**Verdict:** NOT_TESTED
-
-**Result:**
