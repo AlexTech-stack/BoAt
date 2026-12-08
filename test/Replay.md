@@ -401,6 +401,8 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 
 **TestSets:** [Replay], [Simulation]
 
+> Not implemented in v0.2.0 (#139): rate this case `NOT_TESTED`.
+
 **Preconditions:**
 - A simulation that has produced signal values; the probe creates one:
   `python3 test/fixtures/scripts/determinism_probe.py --seed 1 --ticks 5 --out /tmp/run1.jsonl`

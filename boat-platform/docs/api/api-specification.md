@@ -48,7 +48,7 @@ Generated file/service/RPC counts and the authoritative per-service RPC lists li
 | `ResumeReplay` | Unary | Resume paused replay |
 | `StopReplay` | Unary | Terminate replay session |
 | `ImportTraceData` | Unary | Import raw trace data for replay |
-| `StartReplayFromEvents` | Unary | Start replay from in-memory events |
+| `StartReplayFromEvents` | Unary | Not implemented in this version: accepted, but sends nothing (#139) |
 
 Replay session identity: `StartReplay` returns `ReplayControlResponse.replay_id`. Clients pass this to all subsequent replay RPCs.
 

@@ -1041,3 +1041,43 @@ def test_sim_state_is_a_name_in_text_and_a_number_in_json() -> None:
         result = runner.invoke(app, ["--json", "sim", "watch", "sim-1"])
         assert json.loads(result.output.splitlines()[0]) == [{"simulation_id": "sim-1", "tick": 10, "state": 2}]
         assert "IDLE" in runner.invoke(app, ["sim", "list"]).output
+
+
+@pytest.mark.parametrize("name, content", [
+    ("damaged.pcapng", b"\x0a\x0d\x0d\x0a\x1c\x00\x00\x00"),
+    ("empty.blf", b""),
+    ("garbage.blf", bytes(range(200))),
+    ("bad_id.asc", b"date Mon Jan 1 00:00:00 2024\nbase hex timestamps absolute\n"
+                   b" 0.1 1 ZZZ Rx d 1 00\n"),
+    ("binary.asc", b"\xff\xfe\x80\x81" * 20),
+])
+def test_replay_import_reports_a_damaged_trace_in_one_line(tmp_path, name, content) -> None:
+    trace = tmp_path / name
+    trace.write_bytes(content)
+
+    with patch("boat_cli.main.BoAtClient", return_value=_fake_client()):
+        result = runner.invoke(app, ["replay", "import", str(trace), "--trace-id", "t"])
+
+    assert result.exit_code == 1
+    # Anything else than SystemExit would reach the user as a traceback.
+    assert isinstance(result.exception, SystemExit)
+    assert result.output.strip()
+
+
+def test_tls_configuration_error_is_reported_in_one_line(monkeypatch) -> None:
+    monkeypatch.setenv("BOAT_TLS", "1")
+    monkeypatch.setenv("BOAT_TLS_CLIENT_CERT", "client.pem")
+    monkeypatch.delenv("BOAT_TLS_CLIENT_KEY", raising=False)
+
+    result = runner.invoke(app, ["frame", "list-ifaces"])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "BOAT_TLS_CLIENT_KEY" in result.output
+
+
+def test_replay_from_events_says_that_it_is_not_implemented() -> None:
+    with patch("boat_cli.main.BoAtClient", return_value=_fake_client()):
+        result = runner.invoke(app, ["replay", "from-events", "--sim-id", "sim-1"])
+
+    assert "not implemented in this version" in " ".join(result.output.split())
