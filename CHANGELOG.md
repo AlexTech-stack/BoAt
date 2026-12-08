@@ -34,6 +34,11 @@ The plugin ABI is versioned separately from the project; see
 
 ### Changed — system-test suite
 
+- Results are recorded per campaign in `test/campaigns/*.yaml` instead of in the test
+  descriptions. `tools/test_report.py` records, reviews and reports them; see
+  `tools/TEST_REPORT_HOWTO.md`.
+- `python3 test/fixtures/make_fixtures.py` creates every input file the cases need and puts
+  working copies where the web tools can open them.
 - Corrected test cases that asserted features the platform does not have:
   `TC_PDU_010` is now an E2E *metadata* round-trip (runtime E2E is tracked in
   `backlog/pdu_e2e.md`); `TC_Simulation_006/007` now exercise the real determinism
