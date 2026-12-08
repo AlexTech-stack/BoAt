@@ -991,7 +991,7 @@ HTML = r"""<!DOCTYPE html>
     <div style="border-top:1px solid var(--border); padding:10px 12px; flex-shrink:0">
       <div class="pane-title" style="margin-bottom:8px">Import PDU DB</div>
       <div class="form-row">
-        <select id="pdu-file-select" style="flex:1;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:3px 7px;font-size:11px;font-family:var(--mono);outline:none">
+        <select id="pdu-file-select" onchange="previewPduDb()" style="flex:1;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:4px;padding:3px 7px;font-size:11px;font-family:var(--mono);outline:none">
           <option value="" disabled selected>Select a file…</option>
         </select>
         <button class="btn btn-primary btn-sm" id="btn-import-pdu" onclick="importPduDb()">Import</button>
@@ -1092,20 +1092,24 @@ let health = { can_sudo: false };
 // ── Init ──────────────────────────────────────────────────────────────────────
 async function init() {
   await checkHealth();
+  const saved = loadSelection();
   await Promise.all([fetchInterfaces(), fetchGatewayStatus()]);
+  canSelected = saved.can.filter(n => ifaces.some(i => i.name === n));
+  ethSelected = saved.eth.filter(n => ifaces.some(i => i.name === n));
+  renderCanList(); renderEthList(); updateAssignDisplay();
   setInterval(fetchInterfaces, 3000);
   setInterval(fetchGatewayStatus, 1000);
   setInterval(fetchSimState, 2000);
   pollLog();
   await fetchPduFiles();
-  // Auto-import last used PDU DB so it persists across page reloads
+  // Only preselect the last database. Importing creates interfaces with sudo, so
+  // that needs a click (#131).
   try {
     const r = await fetch('/api/pdu/last-import');
     const d = await r.json();
     if (d.filename) {
-      const sel = document.getElementById('pdu-file-select');
-      sel.value = d.filename;
-      await importPduDb();
+      document.getElementById('pdu-file-select').value = d.filename;
+      await previewPduDb();
     }
   } catch {}
   setupNav();
@@ -1223,7 +1227,16 @@ function toggleEth(name, checked) {
   updateAssignDisplay();
 }
 
+// The selection survives a page reload in the browser's storage.
+function loadSelection() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('boat-launcher-ifaces'));
+    return { can: saved.can || [], eth: saved.eth || [] };
+  } catch { return { can: [], eth: [] }; }
+}
+
 function updateAssignDisplay() {
+  localStorage.setItem('boat-launcher-ifaces', JSON.stringify({ can: canSelected, eth: ethSelected }));
   document.getElementById('assigned-can').textContent = canSelected.length ? canSelected.join(', ') : '—';
   document.getElementById('assigned-eth').textContent = ethSelected.length ? ethSelected.join(', ') : '—';
 }
@@ -1325,6 +1338,23 @@ async function fetchPduFiles() {
       opt.textContent = f;
       sel.appendChild(opt);
     }
+  } catch {}
+}
+
+// Says what Import will do, without doing it.
+async function previewPduDb() {
+  const el = document.getElementById('pdu-import-result');
+  const filename = document.getElementById('pdu-file-select').value;
+  if (!filename) return;
+  try {
+    const r = await fetch(`/api/pdu/select?filename=${encodeURIComponent(filename)}`);
+    const d = await r.json();
+    const created = r.ok ? [...d.needed_can, ...d.needed_eth] : [];
+    const used = r.ok ? [...d.existing_can, ...d.existing_eth] : [];
+    el.textContent = r.ok
+      ? `Import will create: ${created.join(', ') || 'nothing'}. Existing: ${used.join(', ') || 'none'}. It also selects them all.`
+      : 'Failed: ' + (d.detail || r.status);
+    el.style.display = 'block';
   } catch {}
 }
 

@@ -3,7 +3,7 @@
 
 """
 BoAt Platform — CAN Trace, Bus Signal Log, Metrics & Event Log
-Run:  python3 demo/dashboard.py
+Run:  python3 ui/dashboard.py
 Open: http://localhost:8080
 
 Bind: 127.0.0.1 by default. Set BOAT_DASH_BIND to a routable address only on a
@@ -30,6 +30,22 @@ MAX_CAN_FRAMES   = 2000
 MAX_ETH_FRAMES   = 2000
 MAX_BUS_SIGNALS  = 2000
 MAX_LOG_ENTRIES  = 2000
+# Counters that stay 0 on a healthy system, by the end of their name.
+_PROBLEM_COUNTERS = ("dropped", "_errors", "error_frames", "bus_off_events", "deadline_timeouts")
+# Linux `enum can_state`; the gateway reports -1 if the interface has no state (vcan).
+_CAN_STATES = ("ERROR_ACTIVE", "ERROR_WARNING", "ERROR_PASSIVE", "BUS_OFF", "STOPPED", "SLEEPING")
+
+
+def _metric_view(name: str, value: float) -> tuple[str, bool]:
+    """Text to show for a metric, and whether it means trouble."""
+    if name.endswith(".bus_state"):
+        state = int(value)
+        if not 0 <= state < len(_CAN_STATES):
+            return "n/a", False
+        return _CAN_STATES[state], _CAN_STATES[state] in ("ERROR_PASSIVE", "BUS_OFF")
+    return f"{value:g}" if value % 1 else str(int(value)), value > 0 and name.endswith(_PROBLEM_COUNTERS)
+
+
 class DashboardState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -37,6 +53,7 @@ class DashboardState:
         self.eth_frames: List[dict] = []
         self.bus_signals: List[dict] = []
         self.metrics: dict[str, dict] = {}
+        self.metrics_live = False
         self.event_log: List[dict] = []
         self._can_seq = 1
         self._eth_seq = 1
@@ -124,19 +141,26 @@ class DashboardState:
                 self.bus_signals.pop(0)
     def push_metric(self, point) -> None:
         ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        text, bad = _metric_view(point.name, point.value)
         with self.lock:
+            if not self.metrics_live:
+                self.metrics.clear()  # may be a gateway with other interfaces
+                self.metrics_live = True
             self.metrics[point.name] = {
                 "seq": self._metrics_seq,
                 "updated": ts,
                 "name": point.name,
                 "value": point.value,
+                "text": text,
+                "bad": bad,
                 "tick": point.tick,
             }
             self._metrics_seq += 1
 
     def metrics_snapshot(self) -> list[dict]:
         with self.lock:
-            return [self.metrics[name] for name in sorted(self.metrics)]
+            # Problems first: the panel shows only a few rows without scrolling.
+            return sorted(self.metrics.values(), key=lambda m: (not m["bad"], m["name"]))
 
     def start_metrics_subscribe(self, client: BoAtClient) -> None:
         if self._metrics_thread and self._metrics_thread.is_alive():
@@ -152,7 +176,9 @@ class DashboardState:
                         self._metrics_stream = stream
                     for point in stream:
                         self.push_metric(point)
+                    self.metrics_live = False
                 except grpc.RpcError as e:
+                    self.metrics_live = False
                     self.log(f"Metrics stream lost: {e.code().name} — retrying in 2 s", "warn")
                     time.sleep(2)
                 except Exception as e:
@@ -232,7 +258,7 @@ class DashboardState:
         self._bus_thread = threading.Thread(target=_worker, daemon=True, name="bus-sub")
         self._bus_thread.start()
 dash = DashboardState()
-client = BoAtClient("localhost:50051")
+client = BoAtClient()  # BOAT_HOST, default localhost:50051
 app = FastAPI()
 # Start subscribing immediately at boot
 dash.start_can_subscribe(client)
@@ -247,11 +273,22 @@ def api_gw_health():
     except Exception:
         return {"running": False}
 # ── REST API ──────────────────────────────────────────────────────────────────
+def _newer(items: list[dict], since: int, next_seq: int) -> tuple[list[dict], int]:
+    """Items after `since`, and the last number given out: the page's next `since`.
+
+    A `since` above that comes from a page that stayed open while the dashboard
+    was restarted, so it starts from the beginning.
+    """
+    last = next_seq - 1
+    if since > last:
+        since = 0
+    return [item for item in items if item["seq"] > since], last
+
+
 @app.get("/api/can")
 def api_can(since: int = 0):
     with dash.lock:
-        frames = [f for f in dash.can_frames if f["seq"] > since]
-        total = dash._can_seq
+        frames, total = _newer(dash.can_frames, since, dash._can_seq)
     return {"frames": frames, "total": total}
 @app.post("/api/can/clear")
 def api_can_clear():
@@ -261,8 +298,7 @@ def api_can_clear():
 @app.get("/api/eth")
 def api_eth(since: int = 0):
     with dash.lock:
-        frames = [f for f in dash.eth_frames if f["seq"] > since]
-        total = dash._eth_seq
+        frames, total = _newer(dash.eth_frames, since, dash._eth_seq)
     return {"frames": frames, "total": total}
 @app.post("/api/eth/clear")
 def api_eth_clear():
@@ -272,8 +308,7 @@ def api_eth_clear():
 @app.get("/api/bus")
 def api_bus(since: int = 0):
     with dash.lock:
-        sigs = [f for f in dash.bus_signals if f["seq"] > since]
-        total = dash._bus_seq
+        sigs, total = _newer(dash.bus_signals, since, dash._bus_seq)
     return {"signals": sigs, "total": total}
 @app.post("/api/bus/clear")
 def api_bus_clear():
@@ -284,12 +319,11 @@ def api_bus_clear():
 @app.get("/api/metrics")
 def api_metrics():
     points = dash.metrics_snapshot()
-    return {"points": points, "total": len(points)}
+    return {"points": points, "total": len(points), "live": dash.metrics_live}
 @app.get("/api/log")
 def api_log(since: int = 0):
     with dash.lock:
-        entries = [f for f in dash.event_log if f["seq"] > since]
-        total = dash._log_seq
+        entries, total = _newer(dash.event_log, since, dash._log_seq)
     return {"entries": entries, "total": total}
 # ── HTML ──────────────────────────────────────────────────────────────────────
 HTML = """<!DOCTYPE html>
@@ -348,8 +382,8 @@ HTML = """<!DOCTYPE html>
   .msg-pane { flex: 4; min-height: 0; }
   .metrics-pane { flex: 1.6; min-height: 0; background: var(--panel); }
   .metric-name { color: var(--purple); }
-  .metric-can { color: var(--blue); }
-  .metric-bad { color: var(--red); font-weight: 600; }
+  .metric-bad td { color: var(--red); font-weight: 600; background: rgba(248,81,73,.18); }
+  .metrics-stale tbody { opacity: .4; }
   /* ── Shared pane chrome ── */
   .pane {
     display: flex;
@@ -537,7 +571,7 @@ HTML = """<!DOCTYPE html>
     </div>
   </div>
   <!-- ══ Gateway metrics ══ -->
-  <div class="pane metrics-pane">
+  <div class="pane metrics-pane" id="metrics-pane">
     <div class="pane-header">
       <div class="live-dot"></div>
       <span class="pane-title">Metrics</span>
@@ -549,7 +583,7 @@ HTML = """<!DOCTYPE html>
           <tr>
             <th>Name</th>
             <th style="width:110px">Value</th>
-            <th style="width:80px">Tick</th>
+            <th style="width:80px" title="Simulation tick; – while no simulation has run">Sim tick</th>
             <th style="width:90px">Updated</th>
           </tr>
         </thead>
@@ -658,17 +692,15 @@ function fetchMetrics() {
     .then(d => {
       metricsFetching = false;
       const tbody = document.getElementById('metrics-tbody');
-      tbody.innerHTML = d.points.map(p => {
-        const cls = (p.name.includes('.dropped') && p.value > 0) ? 'metric-bad'
-                  : (p.name.startsWith('can.') ? 'metric-can' : 'metric-name');
-        return `<tr>` +
-          `<td class="${cls}">${escHtml(p.name)}</td>` +
-          `<td>${p.value}</td>` +
-          `<td>${p.tick}</td>` +
+      tbody.innerHTML = d.points.map(p =>
+          `<tr class="${p.bad ? 'metric-bad' : ''}">` +
+          `<td class="metric-name">${p.name.startsWith('can.') ? '<span class="type-badge type-can">CAN</span> ' : ''}${escHtml(p.name)}</td>` +
+          `<td>${escHtml(p.text)}</td>` +
+          `<td>${p.tick || '–'}</td>` +
           `<td class="td-ts">${p.updated}</td>` +
-          `</tr>`;
-      }).join('');
-      document.getElementById('metrics-count').textContent = d.points.length;
+          `</tr>`).join('');
+      document.getElementById('metrics-pane').classList.toggle('metrics-stale', !d.live);
+      document.getElementById('metrics-count').textContent = d.points.length + (d.live ? '' : ' (old values, gateway not reachable)');
     }).catch(() => { metricsFetching = false; });
 }
 // ── Unified render ───────────────────────────────────────────────────────────
@@ -758,7 +790,6 @@ function appendLog(entries) {
 }
 function clearLog() {
   document.getElementById('log-scroll').innerHTML = '';
-  logSince = 0;
 }
 // ── Nav bar ───────────────────────────────────────────────────────────────────
 (function() {

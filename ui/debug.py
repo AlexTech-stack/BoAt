@@ -3,12 +3,12 @@
 
 """
 BoAt Platform — Gateway gRPC Traffic Inspector
-Run:  python3 demo/debug.py
+Run:  python3 ui/debug.py
 Open: http://localhost:8084
 
 Subscribes to the gateway's DebugService.StreamEvents gRPC stream and shows
 every internal RPC call in real time:
-  - which method was called  (/boat.v1.CanService/SendCanFrame)
+  - which method was called  (/boat.v1.FrameService/SendFrame)
   - which client called it   (ip:port)
   - call type                (UNARY / SERVER_STREAM / …)
   - event lifecycle          CALL_START → MSG_RECV → MSG_SEND → CALL_END
@@ -32,16 +32,18 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
 from urllib.parse import unquote
-from boat.client import BoAtClient
-from boat.v1 import debug_pb2, frame_pb2
+from boat.client import BoAtClient, resolve_address
+from boat.v1 import debug_pb2
 # ── Config ─────────────────────────────────────────────────────────────────────
-_GW   = "localhost:50051"
-_PORT = 8084
+_GW   = resolve_address()  # BOAT_HOST, default localhost:50051
+_PORT = int(os.environ.get("BOAT_DEBUG_PORT", "8084"))
 _BIND = os.environ.get("BOAT_DEBUG_BIND", "").strip() or "127.0.0.1"
 _MAX  = 5000
 # ── Ring buffer ────────────────────────────────────────────────────────────────
 _lock    = threading.Lock()
-_entries: deque = deque(maxlen=_MAX)
+# One buffer per event type: a busy stream sends thousands of MSG_SEND events,
+# which must not push out the calls.
+_entries: dict[str, deque] = {}
 _seq     = 0
 def _add(ev: debug_pb2.RpcEvent) -> None:
     global _seq
@@ -51,7 +53,7 @@ def _add(ev: debug_pb2.RpcEvent) -> None:
         ts_str = dt.strftime("%H:%M:%S.%f")[:-3]
     else:
         ts_str = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-    # Strip the package prefix: "/boat.v1.CanService/SendCanFrame" → "CanService/SendCanFrame"
+    # Strip the package prefix: "/boat.v1.FrameService/SendFrame" → "FrameService/SendFrame"
     method = ev.method
     for prefix in ("/boat.v1.", "/boat."):
         if method.startswith(prefix):
@@ -80,7 +82,7 @@ def _add(ev: debug_pb2.RpcEvent) -> None:
     with _lock:
         _seq += 1
         entry["seq"] = _seq
-        _entries.append(entry)
+        _entries.setdefault(ev.event_type, deque(maxlen=_MAX)).append(entry)
 # ── gRPC subscriber ────────────────────────────────────────────────────────────
 def _run_subscriber() -> None:
     while True:
@@ -102,7 +104,9 @@ def api_gw_health():
     c = None
     try:
         c = BoAtClient(_GW)
-        c.frame.ListInterfaces(frame_pb2.ListInterfacesRequest())
+        # The gateway does not report DebugService calls, so this check does not
+        # fill the inspector with its own traffic.
+        c.debug.GetEffectiveConfig(debug_pb2.GetEffectiveConfigRequest())
         return {"running": True}
     except Exception:
         return {"running": False}
@@ -115,14 +119,15 @@ def api_gw_health():
 @app.get("/api/events")
 def api_events(after: int = 0):
     with _lock:
-        out = [e for e in _entries if e["seq"] > after]
+        if after > _seq:
+            after = 0  # the page stayed open while the inspector was restarted
+        out = sorted((e for buffer in _entries.values() for e in buffer if e["seq"] > after),
+                     key=lambda e: e["seq"])
     return JSONResponse({"events": out})
 @app.get("/api/clear")
 def api_clear():
-    global _seq
     with _lock:
         _entries.clear()
-        _seq = 0
     return {"ok": True}
 @app.get("/", response_class=HTMLResponse)
 def index():
@@ -188,6 +193,7 @@ _HTML = r"""<!DOCTYPE html>
   .tog.data-on   { border-color: var(--blue);   color: var(--blue);   background: rgba(88,166,255,.10); }
   .tog.sub-on    { border-color: var(--cyan);   color: var(--cyan);   background: rgba(57,208,216,.10); }
   .tog.start-on  { border-color: var(--muted);  color: var(--muted);  background: rgba(139,148,158,.10); }
+  .tog.msg-on    { border-color: var(--green);  color: var(--green);  background: rgba(63,185,80,.10); }
   .tog.end-on    { border-color: var(--purple); color: var(--purple); background: rgba(188,140,255,.10); }
   .sep  { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
   #kw   { flex: 1; max-width: 280px; padding: 3px 8px; border-radius: 4px;
@@ -208,8 +214,8 @@ _HTML = r"""<!DOCTYPE html>
   /* ── Table ── */
   .log-wrap { height: calc(100vh - 46px - 32px - 40px); overflow-y: auto; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  col.c-ts   { width: 90px; }
-  col.c-ev   { width: 110px; }
+  col.c-ts   { width: 105px; }
+  col.c-ev   { width: 125px; }
   col.c-meth { width: 230px; }
   col.c-peer { width: 140px; }
   col.c-sum  { width: auto; }
@@ -253,7 +259,7 @@ _HTML = r"""<!DOCTYPE html>
   <span class="subtitle">gRPC Traffic Inspector</span>
   <span class="gw-status-badge off" id="gw-status-badge">○ gateway</span>
   <span class="spacer"></span>
-  <span class="gw-badge" id="gw-badge">● gateway :50051</span>
+  <span class="gw-badge" id="gw-badge">""" + _GW + r"""</span>
 </header>
 <nav id="panel-nav">
   <a class="nav-link" data-port="8086">Launcher</a>
@@ -264,10 +270,7 @@ _HTML = r"""<!DOCTYPE html>
 </nav>
 <div class="toolbar">
   <label>Show:</label>
-  <button class="tog data-on"  id="tog-data"  onclick="toggle('DATA')">DATA</button>
-  <button class="tog sub-on"   id="tog-sub"   onclick="toggle('SUBSCRIBE_OPEN')">SUB_OPEN</button>
-  <button class="tog start-on" id="tog-start" onclick="toggle('CALL_START')">CALL_START</button>
-  <button class="tog end-on"   id="tog-end"   onclick="toggle('CALL_END')">CALL_END</button>
+  <span id="toggles"></span>
   <div class="sep"></div>
   <input id="kw" type="text" placeholder="filter: method / peer / content…" oninput="render()"/>
   <div class="sep"></div>
@@ -297,12 +300,12 @@ _HTML = r"""<!DOCTYPE html>
 </div>
 <script>
 // ── State ─────────────────────────────────────────────────────────────────────
-let all        = [];
+let events     = {};   // event type -> list, so that busy types do not push out the others
 let lastSeq    = 0;
 let paused     = false;
 let autoScroll = true;
-// DATA and SUBSCRIBE_OPEN on by default; raw lifecycle events off by default
-const show = { DATA: true, SUBSCRIBE_OPEN: true, CALL_START: false, MSG_RECV: false, MSG_SEND: false, CALL_END: false };
+// CALL_END carries method, peer, duration and status, so it shows every call once.
+const show = { DATA: true, SUBSCRIBE_OPEN: true, CALL_START: false, MSG_RECV: false, MSG_SEND: false, CALL_END: true };
 // ── Fetch ─────────────────────────────────────────────────────────────────────
 async function fetchEvents() {
   if (paused) return;
@@ -310,9 +313,9 @@ async function fetchEvents() {
     const r = await fetch('/api/events?after=' + lastSeq);
     const d = await r.json();
     if (d.events.length) {
-      all = all.concat(d.events);
+      for (const e of d.events) (events[e.event_type] = events[e.event_type] || []).push(e);
+      for (const type in events) events[type] = events[type].slice(-5000);
       lastSeq = d.events[d.events.length - 1].seq;
-      if (all.length > 5000) all = all.slice(-5000);
       render();
     }
   } catch {}
@@ -322,16 +325,18 @@ function render() {
   const kw = document.getElementById('kw').value.toLowerCase();
   const tbody = document.getElementById('tbody');
   const rows = [];
-  let shown = 0;
-  for (const e of all) {
-    if (!show[e.event_type]) continue;
+  let shown = 0, total = 0;
+  for (const type in events) total += events[type].length;
+  const visible = Object.keys(events).filter(type => show[type]).flatMap(type => events[type]);
+  for (const e of visible.sort((a, b) => a.seq - b.seq)) {
     if (kw && !matchEvent(e, kw)) continue;
     rows.push(rowHTML(e));
     shown++;
   }
-  tbody.innerHTML = rows.join('');
+  tbody.innerHTML = rows.join('') || (total
+      ? `<tr><td colspan="7" class="peer">${total} events hidden by the filter</td></tr>` : '');
   document.getElementById('count').textContent =
-      shown + ' / ' + all.length + ' events';
+      shown + ' / ' + total + ' events';
   if (autoScroll) {
     const w = document.getElementById('log-wrap');
     w.scrollTop = w.scrollHeight;
@@ -369,18 +374,19 @@ function rowHTML(e) {
 }
 // ── Controls ──────────────────────────────────────────────────────────────────
 const togClass = {
-  DATA: 'data-on', SUBSCRIBE_OPEN: 'sub-on',
-  CALL_START: 'start-on', CALL_END: 'end-on'
+  DATA: 'data-on', SUBSCRIBE_OPEN: 'sub-on', CALL_START: 'start-on',
+  MSG_RECV: 'msg-on', MSG_SEND: 'msg-on', CALL_END: 'end-on'
 };
-const togId = {
-  DATA: 'tog-data', SUBSCRIBE_OPEN: 'tog-sub',
-  CALL_START: 'tog-start', CALL_END: 'tog-end'
-};
+function renderToggles() {
+  document.getElementById('toggles').innerHTML = Object.keys(show).map(ev =>
+    `<button class="tog ${show[ev] ? togClass[ev] : ''}" onclick="toggle('${ev}')">${ev}</button>`).join(' ');
+}
 function toggle(ev) {
   show[ev] = !show[ev];
-  document.getElementById(togId[ev]).classList.toggle(togClass[ev], show[ev]);
+  renderToggles();
   render();
 }
+renderToggles();
 function togglePause() {
   paused = !paused;
   const btn = document.getElementById('btn-pause');
@@ -389,8 +395,8 @@ function togglePause() {
   if (!paused) fetchEvents();
 }
 async function clearLog() {
-  all = []; lastSeq = 0;
   await fetch('/api/clear');
+  events = {};
   render();
 }
 document.getElementById('log-wrap').addEventListener('scroll', function() {
@@ -428,5 +434,5 @@ fetchEvents();
 if __name__ == "__main__":
     t = threading.Thread(target=_run_subscriber, daemon=True)
     t.start()
-    print(f"BoAt gRPC Debug Inspector → http://{_BIND}:{_PORT}")
+    print(f"BoAt gRPC Debug Inspector → http://{_BIND}:{_PORT}  (gateway {_GW})")
     uvicorn.run(app, host=_BIND, port=_PORT, log_level="warning")
