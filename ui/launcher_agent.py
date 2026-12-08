@@ -1276,6 +1276,23 @@ def _load_state() -> None:
                   file=sys.stderr)
 
 
+def _manifest_environment(manifest: Path, env_config: str) -> str:
+    """A manifest's environment_config in the form _discover_test_environments()
+    uses (relative to boat-platform/), so a client can match the two lists.
+
+    Same rule as ManifestConfig.resolve(): relative to the manifest first;
+    if nothing is there, the value stays as written."""
+    if not env_config:
+        return ""
+    candidate = (manifest.parent / env_config).resolve()
+    if not candidate.exists():
+        return env_config
+    try:
+        return candidate.relative_to(Path(_PROJECT_ROOT).resolve()).as_posix()
+    except ValueError:
+        return str(candidate)
+
+
 def _discover_test_manifests() -> List[dict]:
     """Scans boat-platform/config/tests/ for manifest_*.json files -- the
     naming convention every manifest in this repo follows (see
@@ -1295,7 +1312,7 @@ def _discover_test_manifests() -> List[dict]:
             "path": str(f.relative_to(_PROJECT_ROOT)).replace("\\", "/"),
             "name": doc.get("name", f.stem),
             "description": doc.get("description", ""),
-            "environment_config": doc.get("environment_config", ""),
+            "environment_config": _manifest_environment(f, doc.get("environment_config", "")),
             "test_count": len(doc.get("tests", [])),
         })
     return out
@@ -1442,7 +1459,7 @@ def _list_interfaces() -> List[dict]:
                 iface_type = "vcan"
             elif info_kind == "can":
                 iface_type = "can"
-            elif link_type == "ether" and "veth" in name:
+            elif info_kind == "veth":
                 iface_type = "veth"
             elif link_type == "ether":
                 iface_type = "ether"
@@ -1616,16 +1633,32 @@ def _parse_plugins_env(value: str) -> List[dict]:
     return plugins
 
 
+_CONFIG_UNREADABLE = (
+    "the gateway is running, but its configuration cannot be read: it belongs "
+    "to another user, is still starting, or its binary has file capabilities "
+    "and is older than v0.2.0"
+)
+
+
 def _external_gateway_row(pid: int) -> Optional[dict]:
     """Recover one external gateway's row from /proc, or None if it is not a
-    readable boat_gateway process. Shared by discovery and adoption."""
+    running boat_gateway process. Shared by discovery and adoption.
+
+    A gateway whose environment is not readable is still listed, because it
+    occupies a port and a bus: `grpc_port` is then None and `config_error`
+    says why (#136)."""
+    env: Dict[str, str] = {}
+    config_error = None
     try:
         with open(f"/proc/{pid}/comm") as f:
             if f.read().strip() != "boat_gateway":
                 return None
-        with open(f"/proc/{pid}/environ", "rb") as f:
-            raw_env = f.read()
-        env = {}
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                raw_env = f.read()
+        except PermissionError:
+            raw_env = b""
+            config_error = _CONFIG_UNREADABLE
         for kv in raw_env.split(b"\0"):
             if b"=" in kv:
                 k, _, v = kv.partition(b"=")
@@ -1640,13 +1673,15 @@ def _external_gateway_row(pid: int) -> Optional[dict]:
             started_at = os.stat(f"/proc/{pid}").st_ctime
         except OSError:
             started_at = None
-    except (OSError, FileNotFoundError):
-        return None  # exited mid-scan, or unreadable (different user's process)
+    except OSError:
+        return None  # exited mid-scan
 
-    try:
-        grpc_port = int(env.get("BOAT_GRPC_PORT", "50051"))
-    except ValueError:
-        grpc_port = 50051
+    grpc_port: Optional[int] = None
+    if config_error is None:
+        try:
+            grpc_port = int(env.get("BOAT_GRPC_PORT", "50051"))
+        except ValueError:
+            grpc_port = 50051
     tick_ms_str = env.get("BOAT_NODE_TICK_MS", "")
     tick_us_str = env.get("BOAT_NODE_TICK_US", "")
 
@@ -1667,6 +1702,7 @@ def _external_gateway_row(pid: int) -> Optional[dict]:
         "created_at": started_at,
         "started_at": started_at,
         "managed": False,
+        "config_error": config_error,
     }
 
 
@@ -1773,7 +1809,10 @@ def api_adopt_instance(instance_id: str, req: AdoptInstanceRequest):
     row = _external_gateway_row(pid)
     if row is None:
         raise HTTPException(status_code=404,
-                            detail="gateway process is no longer readable")
+                            detail="process not found (it may have already exited)")
+    if row.get("config_error"):
+        raise HTTPException(status_code=409,
+                            detail=f"cannot adopt pid {pid}: {row['config_error']}")
     try:
         inst = _registry.adopt(pid, req.name, row)
     except ValueError as e:

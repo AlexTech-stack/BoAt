@@ -489,7 +489,12 @@ with itself.
 it also scans `/proc` for any other `boat_gateway` process on the host
 (started by hand, by a script, or by a now-exited earlier agent) and
 recovers its config from `/proc/<pid>/environ`, the same `BOAT_*` vars this
-agent itself sets. Those entries get `"id": "external:<pid>"`,
+agent itself sets. With `cap_net_raw` on the binary that only works because
+`MakeReadableForOwnUser()` in `main.cpp` drops the capability on the **main
+thread** after startup (#136; the kernel compares the reader's capabilities with
+that thread's), so never open raw sockets or start threads from there after that
+call. A gateway that is still unreadable (another user's, or an older build) is
+listed with `grpc_port: null` and a `config_error`, and adopting it returns 409. Those entries get `"id": "external:<pid>"`,
 `"managed": false` (vs. `true` for agent-created ones), and can be stopped
 (`POST .../external:<pid>/stop`, a plain `SIGTERM` by pid) or **adopted**
 (`POST .../external:<pid>/adopt`, optional `{"name": ...}`), which creates a
@@ -577,7 +582,9 @@ selected external row (confirmation, then the agent takes ownership without
 restarting the process), a log viewer and an
 **equivalent command line** panel (the `BOAT_*=... ./boat_gateway` form
 of whatever instance is selected, with a Copy button -- for pasting into
-a script) for the selected instance. The New/Edit Instance dialog has
+a script) for the selected instance. The line is shell-quoted, and **From
+command line** reads shell quoting as well as the unquoted form shown before
+v0.2.0 (`admin_gui/command_line.py`, Qt-free, tested in `ui/tests`). The New/Edit Instance dialog has
 dedicated **Node tick (ms)**/**Node tick (µs)** fields (`BOAT_NODE_TICK_MS`/
 `_US` -- the gateway's own compiled-in default is 1ms, which **Node tick
 (ms)** starts pre-filled with; a note under both fields states `_US`

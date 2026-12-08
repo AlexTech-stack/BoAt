@@ -201,17 +201,10 @@ _raw_eth_ifaces: set = set()
 def _list_interfaces() -> List[dict]:
     """Return all system interfaces with type, state, flags via ip -j link show."""
     try:
-        raw = subprocess.run(["ip", "-j", "link", "show"], capture_output=True, text=True, check=True)
+        # -d adds linkinfo.info_kind, the kernel's own interface type. Names
+        # say nothing: a veth pair can be called anything (#143).
+        raw = subprocess.run(["ip", "-d", "-j", "link", "show"], capture_output=True, text=True, check=True)
         all_ifaces: list = json.loads(raw.stdout)
-
-        vcan_names: set = set()
-        try:
-            vraw = subprocess.run(["ip", "-j", "link", "show", "type", "vcan"], capture_output=True, text=True)
-            if vraw.returncode == 0:
-                for e in json.loads(vraw.stdout):
-                    vcan_names.add(e["ifname"])
-        except Exception:
-            pass
 
         out = []
         for iface in all_ifaces:
@@ -219,10 +212,10 @@ def _list_interfaces() -> List[dict]:
             flags = iface.get("flags", [])
             link_type = iface.get("link_type", "")
 
-            if name in vcan_names:
-                iface_type = "vcan"
-            elif link_type == "ether" and "veth" in name:
-                iface_type = "veth"
+            info_kind = (iface.get("linkinfo") or {}).get("info_kind")
+
+            if info_kind in ("vcan", "veth"):
+                iface_type = info_kind
             elif link_type == "ether":
                 iface_type = "ether"
             elif link_type == "loopback":

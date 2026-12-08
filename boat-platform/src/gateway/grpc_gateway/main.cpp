@@ -17,8 +17,11 @@
 #include <vector>
 
 #include <arpa/inet.h>
+#include <linux/capability.h>
 #include <netinet/in.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <grpc/impl/channel_arg_names.h>
@@ -308,6 +311,32 @@ void HandleSignal(int signal) {
     _exit(128 + SIGINT);
   }
   g_shutdown_requested.store(true, std::memory_order_relaxed);
+}
+
+// Lets the user who started this gateway read /proc/<pid>/environ, which is
+// where the Launcher Agent finds the configuration of a gateway it did not
+// start (#136). A binary with file capabilities (cap_net_raw for `raw:`
+// Ethernet) blocks that in two ways: the process is not dumpable, and the
+// kernel compares the reader's capabilities with those of the main thread.
+//
+// Capabilities are per thread, and the main thread opens no sockets after
+// startup. Only its set is dropped -- the raw capset syscall, unlike a libc
+// wrapper, affects the calling thread alone. The gRPC, bus and tick threads
+// keep theirs, so a plugin loaded later can still open a raw socket.
+//
+// Call this last, from the main thread: threads it creates afterwards would
+// start without the capability.
+void MakeReadableForOwnUser() {
+  if (geteuid() == 0) return;
+  __user_cap_header_struct header{};
+  header.version = _LINUX_CAPABILITY_VERSION_3;
+  __user_cap_data_struct none[_LINUX_CAPABILITY_U32S_3]{};
+  if (syscall(SYS_capset, &header, none) != 0 ||
+      prctl(PR_SET_DUMPABLE, 1) != 0) {
+    std::fprintf(stderr,
+                 "[Gateway] Launcher Agent may not see this gateway's "
+                 "configuration: %s\n", std::strerror(errno));
+  }
 }
 }  // namespace
 
@@ -872,6 +901,7 @@ int main() {
     }
   });
 
+  MakeReadableForOwnUser();
   if (g_server) {
     g_server->Wait();
   }

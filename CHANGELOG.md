@@ -13,6 +13,16 @@ The plugin ABI is versioned separately from the project; see
 
 ### Fixed
 
+- **The Launcher Agent lists and adopts gateways whose binary has `cap_net_raw` (#136).** A
+  gateway whose configuration is not readable is listed too, with the reason.
+- **Admin GUI:** the equivalent command line works in a shell, and quoted lines can be pasted
+  (#137); selecting a test manifest preselects its environment (#142).
+- **The CLI prints one error line for TLS configuration errors and damaged trace files (#138)**
+  instead of a Python traceback.
+- **Control panel:** a node's output appears while the node is running (#140).
+- **`dbc2boatjson.py` converts DBC comments (#141)** and no longer crashes on node comments.
+- **A veth pair is recognized by its type, not its name (#143)**, so it can be deleted in the
+  Admin GUI whatever it is called.
 - **The gateway stops on Ctrl+C/SIGTERM while clients are connected (#133).** It used to wait
   for their streams to end and kept sending on the bus meanwhile. Ticking now stops first and
   open streams are closed after 2 s; a second Ctrl+C exits at once.

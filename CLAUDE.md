@@ -257,6 +257,10 @@ stop only signals a positive pid whose `/proc/<pid>/comm` is `boat_gateway`. Sto
 definitions persist to `~/.boat/launcher_agent_state.json` (`BOAT_AGENT_STATE_FILE`); running
 gateways are deliberately not persisted because discovery reports them as `external:<pid>`, and
 `POST /api/instances/external:<pid>/adopt` promotes one to a tracked instance without restarting it.
+Discovery reads `/proc/<pid>/environ`. With `cap_net_raw` on the binary that only works because
+`MakeReadableForOwnUser()` in `main.cpp` drops the capability on the **main thread** after startup
+(#136), so never open raw sockets or start threads from there after that call. An unreadable
+gateway is listed with `grpc_port: null` and a `config_error`.
 
 ## Other conventions & gotchas
 
