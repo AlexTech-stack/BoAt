@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import struct
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -15,6 +16,7 @@ import grpc
 from typer.testing import CliRunner
 
 from boat.v1 import can_tp_pb2, fault_pb2, metrics_pb2
+from boat_cli import completions
 from boat_cli.main import app
 
 runner = CliRunner()
@@ -864,3 +866,45 @@ def test_uncaught_rpc_error_is_one_line_not_a_traceback() -> None:
         assert "RPC error [NOT_FOUND]: trace id not found" in result.output
         assert "Traceback" not in result.output
         assert not isinstance(result.exception, grpc.RpcError)
+
+
+# ── PDU database commands (#119) ─────────────────────────────────────────────
+
+_CONFIG = Path(__file__).resolve().parents[2] / "config"
+_EXAMPLE_DB = str(_CONFIG / "pdu_db_example.json")
+_MULTI_BUS_DB = str(_CONFIG / "pdu_db_test.json")
+
+
+def test_db_list_shows_every_message() -> None:
+    for path in (_EXAMPLE_DB, _MULTI_BUS_DB):
+        result = runner.invoke(app, ["db", "list", "--db", path], terminal_width=200)
+        assert result.exit_code == 0, result.output
+        for message in json.loads(Path(path).read_text())["messages"]:
+            assert re.search(rf"\b{message['DbId']}\b", result.output)
+
+
+def test_db_show() -> None:
+    result = runner.invoke(app, ["db", "show", "--db", _EXAMPLE_DB, "--msg", "Motor_1", "--pack"])
+    assert result.exit_code == 0, result.output
+    assert "Motor_CAN" in result.output and "Packed InitValues (8 bytes)" in result.output
+
+    result = runner.invoke(app, ["db", "show", "--db", _EXAMPLE_DB, "--msg", "Nope"])
+    assert result.exit_code == 1 and "'Nope' not found" in result.output
+
+
+def test_db_show_asks_for_the_bus_of_an_ambiguous_name() -> None:
+    args = ["db", "show", "--db", _MULTI_BUS_DB, "--msg", "VehicleSpeed"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1 and "Powertrain_CAN" in result.output
+
+    result = runner.invoke(app, [*args, "--db-bus", "Powertrain_CAN"])
+    assert result.exit_code == 0, result.output
+
+
+def test_message_name_completion_filters_by_bus_type() -> None:
+    ctx = SimpleNamespace(params={"db": _EXAMPLE_DB})
+    types = {m["MessageName"]: m["BusType"] for m in json.loads(Path(_EXAMPLE_DB).read_text())["messages"]}
+    for complete, wanted in ((completions.complete_can_msg_name, {"CAN", "CANFD"}),
+                             (completions.complete_eth_msg_name, {"ETH"}),
+                             (completions.complete_pdu_msg_name, {"ETH_PDU"})):
+        assert sorted(complete(ctx, "")) == sorted(n for n, t in types.items() if t in wanted)

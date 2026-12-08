@@ -1168,7 +1168,7 @@ node.run(names=[<span class="st">"vehicle.speed"</span>, <span class="st">"motor
 <span class="kw">from</span> boat.message <span class="kw">import</span> Message
 
 db    = PduDatabase(<span class="st">"config/pdu_db_example.json"</span>)
-entry = db.by_name(<span class="st">"Motor_1"</span>)
+entry = db.find(<span class="st">"Motor_1"</span>)
 msg   = Message(entry)
 
 msg.set(<span class="st">"MotorSpeed"</span>, <span class="nm">100.0</span>)   <span class="cm"># 100 rpm</span>
@@ -1200,7 +1200,9 @@ payload = msg.pack()             <span class="cm"># returns bytes</span>
 db = PduDatabase(<span class="st">"config/pdu_db_example.json"</span>)
 
 db.names()                      <span class="cm"># list of all MessageName strings</span>
-db.by_name(<span class="st">"Motor_1"</span>)          <span class="cm"># raw dict or None</span>
+db.find(<span class="st">"Motor_1"</span>)             <span class="cm"># raw dict; MessageLookupError if missing or ambiguous</span>
+db.find(<span class="st">"Motor_1"</span>, <span class="st">"Motor_CAN"</span>)  <span class="cm"># ... if the name exists on several buses</span>
+db.by_name(<span class="st">"Motor_1"</span>)          <span class="cm"># list of raw dicts (one per bus) or None</span>
 db.by_id(<span class="nm">15</span>)                   <span class="cm"># raw dict or None (DbId=15)</span>
 db.signal_routes()              <span class="cm"># list of route dicts</span></code></pre>
 

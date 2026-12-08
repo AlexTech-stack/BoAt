@@ -32,9 +32,8 @@ def db_list(
     """List all messages defined in the PDU database."""
     database = _open_db(db)
     rows = []
-    for name in sorted(database.names()):
-        e = database.by_name(name)
-        rows.append([str(e["DbId"]), e["BusType"], e["Bus"], name,
+    for e in sorted(database.messages(), key=lambda e: (e["MessageName"], e["DbId"])):
+        rows.append([str(e["DbId"]), e["BusType"], e["Bus"], e["MessageName"],
                      str(e["signalcount"]), e["SendType"], str(e["CycleTime"])])
     print_table(["DbId", "BusType", "Bus", "MessageName", "Signals", "SendType", "CycleTime(ms)"],
                 rows, False)
@@ -44,15 +43,18 @@ def db_list(
 def db_show(
     msg_name: Annotated[str,  typer.Option("--msg", help="Message name.", autocompletion=complete_msg_name)],
     db:       Annotated[str,  typer.Option("--db",  help="PDU database JSON file.", autocompletion=complete_json_file)] = _DEFAULT_DB,
+    db_bus:   Annotated[str,  typer.Option("--db-bus", help="The message's bus in the database. Only needed if the name exists on several buses.")] = "",
     pack:     Annotated[bool, typer.Option("--pack", help="Show packed InitValue bytes.")] = False,
 ) -> None:
     """Show the full definition of a message including all signals."""
     from boat.message import Message
+    from boat.pdu_db import MessageLookupError
 
     database = _open_db(db)
-    entry = database.by_name(msg_name)
-    if entry is None:
-        print_error(f"Message '{msg_name}' not found.")
+    try:
+        entry = database.find(msg_name, db_bus)
+    except MessageLookupError as e:
+        print_error(str(e))
         sys.exit(1)
 
     # ── header ────────────────────────────────────────────────────────

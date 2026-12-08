@@ -12,6 +12,7 @@ import typer
 from boat.v1 import pdu_pb2
 
 from .completions import (
+    complete_eth_msg_name,
     complete_iface,
     complete_json_file,
     complete_pdu_msg_name,
@@ -27,18 +28,17 @@ def _rpc_error(ex: grpc.RpcError) -> None:
     sys.exit(1)
 
 
-def _load_msg(db_path: str, msg_name: str):
+def _load_msg(db_path: str, msg_name: str, bus: str, bus_type: str):
     import os
-    from boat.pdu_db import PduDatabase
+    from boat.pdu_db import MessageLookupError, PduDatabase
     if not os.path.exists(db_path):
         print_error(f"Database not found: '{db_path}'. Use --db to specify the path.")
         sys.exit(1)
-    db = PduDatabase(db_path)
-    entry = db.by_name(msg_name)
-    if entry is None:
-        print_error(f"Message '{msg_name}' not found in '{db_path}'.")
+    try:
+        return PduDatabase(db_path).find(msg_name, bus, (bus_type,))
+    except MessageLookupError as e:
+        print_error(str(e))
         sys.exit(1)
-    return entry
 
 
 def _apply_sigs(msg, sig_list: list[str]) -> None:
@@ -88,6 +88,7 @@ def send_pdu(
     data: Annotated[str, typer.Option("--data", help="Raw hex payload. Overrides signal packing.")] = "",
     sig: Annotated[Optional[List[str]], typer.Option("--sig", help="Set signal physical value: Name=value (repeatable).")] = None,
     db: Annotated[str, typer.Option("--db", help="PDU database JSON file.", autocompletion=complete_json_file)] = "pdu_db.json",
+    db_bus: Annotated[str, typer.Option("--db-bus", help="The message's bus in the database. Only needed if the name exists on several buses.")] = "",
 ) -> None:
     """Send a PDU via the gateway.
 
@@ -102,10 +103,7 @@ def send_pdu(
 
     if msg_name:
         from boat.message import Message
-        entry  = _load_msg(db, msg_name)
-        if entry["BusType"] != "ETH_PDU":
-            print_error(f"'{msg_name}' has BusType={entry['BusType']}, expected ETH_PDU.")
-            sys.exit(1)
+        entry  = _load_msg(db, msg_name, db_bus, "ETH_PDU")
         msg_obj  = Message(entry)
         _apply_sigs(msg_obj, sig or [])
         payload  = bytes.fromhex(data.replace(":", "").replace(" ", "")) if data else msg_obj.pack()
@@ -256,7 +254,7 @@ def list_routes(ctx: typer.Context) -> None:
 @pdu_app.command("container")
 def configure_container(
     ctx: typer.Context,
-    msg_name: Annotated[str,  typer.Option("--msg",      help="ETH container message name from the PDU database.", autocompletion=complete_pdu_msg_name)] = "",
+    msg_name: Annotated[str,  typer.Option("--msg",      help="ETH container message name from the PDU database.", autocompletion=complete_eth_msg_name)] = "",
     cid:      Annotated[str,  typer.Option("--id",       help="Container ID (hex or decimal). Overrides database value.")] = "",
     iface:    Annotated[str,  typer.Option("--iface",    help="Ethernet interface. Overrides database value.", autocompletion=complete_iface)] = "",
     src_ip:   Annotated[str,  typer.Option("--src-ip",   help="Source IP. Overrides database value.")] = "",
@@ -266,6 +264,7 @@ def configure_container(
     ttl:      Annotated[int,  typer.Option("--ttl", help="IP TTL. Overrides database value (falls back to 64 if neither is set).")]      = 0,
     vlan_id:  Annotated[int,  typer.Option("--vlan", help="802.1Q VLAN ID. Overrides database value (0 = untagged).")]     = 0,
     db:       Annotated[str,  typer.Option("--db",       help="PDU database JSON file.", autocompletion=complete_json_file)] = "pdu_db.json",
+    db_bus:   Annotated[str,  typer.Option("--db-bus", help="The message's bus in the database. Only needed if the name exists on several buses.")] = "",
 ) -> None:
     """Register an IpduM container on the gateway."""
     import os, socket
@@ -278,10 +277,7 @@ def configure_container(
             return socket.inet_pton(socket.AF_INET6, addr)
 
     if msg_name:
-        entry = _load_msg(db, msg_name)
-        if entry["BusType"] != "ETH":
-            print_error(f"'{msg_name}' has BusType={entry['BusType']}, expected ETH.")
-            sys.exit(1)
+        entry = _load_msg(db, msg_name, db_bus, "ETH")
         from boat.pdu_db import PduDatabase
         database = PduDatabase(db)
         pdu_ids = []
