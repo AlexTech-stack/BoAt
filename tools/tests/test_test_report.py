@@ -293,12 +293,15 @@ def test_new_from_seeds_previous_verdicts(tree):
 def test_real_suite_parses_and_baseline_validates():
     tests_dir = _ROOT / "test"
     defs = parse_definitions(tests_dir)
-    assert len(defs) == 201
+    assert len(defs) == 205
 
     baseline = tests_dir / "campaigns" / "2026-11-24-baseline.yaml"
     if not baseline.is_file():
         pytest.skip("baseline campaign not present")
-    errors, _warnings = validate_campaign(defs, load_campaign(baseline), tests_dir=tests_dir)
+    # The baseline is a historical run: cases added later have no result in it.
+    # Unknown ids, duplicates and bad verdicts are still errors.
+    errors, _warnings = validate_campaign(
+        defs, load_campaign(baseline), allow_partial=True, tests_dir=tests_dir)
     assert errors == []
 
 

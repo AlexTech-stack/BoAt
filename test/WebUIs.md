@@ -206,43 +206,22 @@ via `./start_ui.sh`.
 
 ### TC_WebUIs_012_plugin_based_nodes
 
-**TestSets:** [WebUIs], [PDU], [CanTp]
+**TestSets:** [WebUIs], [PDU]
 
 **Preconditions:**
-- A gateway running with `BOAT_CAN_INTERFACES=vcan0` and
-  `BOAT_NODE_PLUGINS=<path>/pdu_router.so,<path>/can_tp.so?{"iface":"vcan0"}`
+- Gateway running with both plugins (all commands from `boat-platform/`):
+  `BOAT_CAN_INTERFACES=vcan0 BOAT_NODE_PLUGINS='build/debug/src/plugins/pdu_router/pdu_router.so,build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan0"}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+- `candump vcan0 -t d` running in a separate terminal
 
 **TestSteps:**
-1. Start `pdu_cyclic_publisher.py` against it; observe the wire via `candump`
-2. Start `can_tp_trigger_sender.py` against it; send a short trigger frame
-   (payload byte <= 7) via `cansend`
-3. Send a trigger requesting > 7 bytes, then hand-send a Flow Control frame
-   via `cansend` on the node's `--target-addr`, forcing real
-   First-Frame/Flow-Control/Consecutive-Frame segmentation
-4. Send an empty-payload trigger frame; send a trigger with payload byte `00`
-5. Start both nodes against a gateway *without* either plugin loaded
-6. Kill and restart the gateway (plugins loaded again), then send a single
-   trigger with no prior "warm-up" trigger
+1. `python3 nodes/pdu_cyclic_publisher.py --iface vcan0 --pdu-id 0x100 --data 0102030405060708 --cycle-ms 500`
+2. Stop the node with Ctrl+C
 
 **Expected:**
-- Step 1: the configured PDU ID appears on the wire as a CAN frame with the
-  configured payload, on the configured cycle
-- Step 2: a correctly-formed Single Frame goes out on `--source-addr` with
-  the requested number of incrementing bytes (`00 01 02 ...`)
-- Step 3: a First Frame goes out with the correct total length; after Flow
-  Control, the correct number of Consecutive Frames follow with the
-  incrementing sequence continuing correctly across frame boundaries, no
-  gaps/duplicates
-- Step 4: an empty payload falls back to `--default-length`; a `00` payload
-  byte sends nothing and logs a clear "0 bytes -- nothing to send" line
-  instead of attempting a degenerate send
-- Step 5: `configure()`/`configure_route()` fails cleanly with a clear
-  "is the plugin loaded?" message -- no crash, no silent no-op
-- Step 6: the very first trigger after the gateway comes back still
-  succeeds -- the node detects the stale "configured" state from the
-  `FAILED_PRECONDITION` the plugin returns (its N-SDU session was wiped by
-  the restart), reconfigures, and retries that same trigger once, rather
-  than silently dropping it
+- Step 1: ID `0x100` with data `01 02 03 04 05 06 07 08` appears every ~500 ms
+- Step 2: the node prints `shutting down` and the frames stop
+
+Note: the CAN-TP node and the error cases are covered by TC_WebUIs_015 to TC_WebUIs_018.
 
 ---
 
@@ -287,3 +266,93 @@ via `./start_ui.sh`.
   series highlighted (#28)
 - Any non-zero drop counter is visibly highlighted
 - Step 3: the panel reconnects without a page reload
+
+---
+
+### TC_WebUIs_015_can_tp_node_segmentation
+
+**TestSets:** [WebUIs], [CanTp]
+
+**Preconditions:**
+- Gateway running with both plugins, as in TC_WebUIs_012; `candump vcan0` running
+- Node running (from `boat-platform/`): `python3 nodes/can_tp_trigger_sender.py --iface vcan0`
+  (trigger ID `0x111`, sends as `0x200`, expects Flow Control on `0x201`)
+
+**TestSteps:**
+1. Request 5 bytes: `cansend vcan0 111#05`
+2. Request 20 bytes and send the Flow Control (paste as one line, the node waits only 1 s):
+   `cansend vcan0 111#14; sleep 0.3; cansend vcan0 201#300000CCCCCCCCCC`
+
+**Expected:**
+- Step 1: one Single Frame `200#050001020304CCCC`
+- Step 2: First Frame `200#1014000102030405`; after the Flow Control the two Consecutive Frames
+  `200#21060708090A0B0C` and `200#220D0E0F10111213`. The bytes count up from `00` to `13`
+  without a gap or duplicate
+
+---
+
+### TC_WebUIs_016_can_tp_node_trigger_length
+
+**TestSets:** [WebUIs], [CanTp]
+
+**Preconditions:**
+- As TC_WebUIs_015
+
+**TestSteps:**
+1. Trigger without payload (paste as one line):
+   `cansend vcan0 111#; sleep 0.3; cansend vcan0 201#300000CCCCCCCCCC`
+2. Trigger that requests 0 bytes: `cansend vcan0 111#00`
+
+**Expected:**
+- Step 1: the node uses its default length of 8 bytes: First Frame `200#1008000102030405`, then
+  Consecutive Frame `200#210607CCCCCCCCCC`
+- Step 2: nothing is sent on `0x200`; the node prints
+  `trigger requested 0 bytes -- nothing to send`
+
+---
+
+### TC_WebUIs_017_plugin_nodes_without_plugin
+
+**TestSets:** [WebUIs], [Error]
+
+**Preconditions:**
+- Gateway running **without** plugins (all commands from `boat-platform/`):
+  `BOAT_CAN_INTERFACES=vcan0 ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+- `candump vcan0` running
+
+**TestSteps:**
+1. `python3 nodes/pdu_cyclic_publisher.py --iface vcan0`; stop it after a few seconds
+2. `python3 nodes/can_tp_trigger_sender.py --iface vcan0`, then `cansend vcan0 111#05`
+
+**Expected:**
+- Step 1: the node warns `configure_route() failed -- is the pdu_router plugin loaded on this
+  gateway?` and keeps retrying; nothing is sent on `0x100`
+- Step 2: the node reports `no CanTp plugin loaded for iface 'vcan0'` and asks `is the can_tp
+  plugin loaded for vcan0?`; the trigger is dropped with a message and nothing is sent on `0x200`
+- Neither node crashes or exits by itself
+
+---
+
+### TC_WebUIs_018_plugin_nodes_gateway_restart
+
+**TestSets:** [WebUIs], [Error]
+
+**Preconditions:**
+- Gateway running with both plugins, as in TC_WebUIs_012; `candump vcan0` running
+- Both nodes running (from `boat-platform/`):
+  `python3 nodes/pdu_cyclic_publisher.py --iface vcan0`
+  `python3 nodes/can_tp_trigger_sender.py --iface vcan0`
+
+**TestSteps:**
+1. `cansend vcan0 111#05` to confirm that both nodes work
+2. Kill the gateway to simulate a crash: `pkill -9 -x boat_gateway`
+3. Start the gateway again with the same command; leave the nodes alone
+4. Wait 10 s, then send a single trigger: `cansend vcan0 111#05`
+
+**Expected:**
+- Step 1: `200#050001020304CCCC`, and `0x100` appears every ~500 ms
+- Step 2: both nodes keep running and log that they retry or reconnect
+- Step 3: `0x100` comes back by itself
+- Step 4: this first trigger already produces `200#050001020304CCCC`. The node log shows
+  `send() raised (...)` with `FAILED_PRECONDITION`, followed by `reconfiguring and retrying this
+  trigger once`: the restart wiped the session, and the node configured it again

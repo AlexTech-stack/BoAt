@@ -249,19 +249,26 @@ BOAT_NODE_PLUGINS='build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan2"}','
 **TestSets:** [CanTp], [Error]
 
 **Preconditions:**
-- A session mid-multi-frame-transfer (`tx_state` = `WAIT_FC` or `SEND_CF`)
-  session e.g.: `boat can-tp configure --nsdu-id 0x3 --source-addr 0x101 --target-addr 0x103 --iface vcan2 --n-cr-ms 5000`
+- A session that can be held in the middle of a multi-frame reception for 5 s
+  (`--n-cr-ms 5000`):
+  `boat can-tp configure --nsdu-id 0x3 --source-addr 0x101 --target-addr 0x103 --iface vcan2 --n-cr-ms 5000`
 
 **TestSteps:**
-1. Trigger CF from the connection 0x3 via FF: `cansend vcan2 103#1026010203040506`
-2. `boat can-tp configure --nsdu-id 0x3 --source-addr 0x101 --target-addr 0x103 --iface vcan3` while the transfer is
-   in flight (timeout was set in precondition to 5s)
-optional. status can be observed via `boat can-tp list-sessions`
+1. Start a multi-frame transfer with a First Frame and send no Consecutive Frames:
+   `cansend vcan2 103#1026010203040506`
+2. Within 5 s, configure the same session again, on the **same** `--iface`:
+   `boat can-tp configure --nsdu-id 0x3 --source-addr 0x101 --target-addr 0x103 --iface vcan2 --n-cr-ms 5000`
+   (optional: `boat can-tp list-sessions` shows `rx_state` = `WAIT_CF`)
+3. Wait until the 5 s are over, then repeat the command from step 2
 
 **Expected:**
-- Rejected with `FAILED_PRECONDITION` rather than silently discarding the
-  in-flight transfer (AUTOSAR CanTp123); succeeds once the transfer settles
-  (or times out) or after `remove`
+- Step 2: rejected with `FAILED_PRECONDITION` (`nsdu_id=0x3 has an active transfer in progress`)
+  rather than silently discarding the in-flight transfer (AUTOSAR CanTp123)
+- Step 3: accepted, because the transfer has timed out
+
+Note: `--iface` selects the CanTp plugin instance, and every instance has its own sessions.
+With `--iface vcan3` step 2 would create a second, independent session and be accepted, even
+though can-gw connects vcan2 and vcan3 to one bus.
 
 ---
 
@@ -347,22 +354,38 @@ optional. status can be observed via `boat can-tp list-sessions`
 **TestSets:** [CanTp], [Error]
 
 **Preconditions:**
-- `boat can-tp subscribe-errors` running against the target instance
+- Gateway running with two CanTp instances on vcan2/vcan3, connected via can-gw (see top of file)
+- A session with a small receive buffer and long timeouts:
+  `boat can-tp configure --nsdu-id 0x9 --source-addr 0x121 --target-addr 0x122 --iface vcan2 --rx-buffer 20 --n-bs-ms 10000 --n-cr-ms 5000`
+- In a second terminal: `PYTHONUNBUFFERED=1 boat can-tp subscribe-errors --iface vcan2`
+- Optional, in a third terminal: `candump vcan2`
 
 **TestSteps:**
-1. Trigger each detectable N_Result condition in turn:
-   a. N_Bs timeout (TC_CanTp_006's setup)
-   b. N_Cr timeout (TC_CanTp_007's setup)
-   c. Wrong CF sequence number (inject a CF with an out-of-order sequence
-      number after a valid FF)
-   d. Local buffer overflow (`FF_DL` > configured `--rx-buffer`)
-   e. Peer-signaled overflow (inject an FC with the Overflow flag,
-      `cansend ... <id>#32...`, while a send is in `WAIT_FC`)
+1. Wrong sequence number: First Frame, then a Consecutive Frame with number 2 instead of 1
+   (paste both at once):
+   `cansend vcan3 122#100A010203040506; cansend vcan3 122#220708090ACCCCCC`
+2. Local buffer overflow: announce 38 bytes, the buffer holds 20:
+   `cansend vcan3 122#1026010203040506`
+3. Overflow reported by the peer: start a multi-frame send, then answer with FC(Overflow)
+   within 10 s:
+   `boat can-tp send --nsdu-id 0x9 --data 112233445566778899AA --iface vcan2`
+   `cansend vcan3 122#320000`
+4. Missing Consecutive Frame: send only a First Frame and wait 5 s:
+   `cansend vcan3 122#100A010203040506`
 
 **Expected:**
-- Each scenario produces exactly one error event with the correct
-  `CanTpResult` (`TIMEOUT_BS`/`TIMEOUT_CR`/`WRONG_SN`/`BUFFER_OVFLW`
-  ×2) and a specific, correct human-readable message
+- Each step produces exactly one error event with `nsdu_id` `0x9` and `iface` `vcan2`:
+
+| Step | result | message |
+|---|---|---|
+| 1 | `WRONG_SN` | `expected CF seq 1, got 2` |
+| 2 | `BUFFER_OVFLW` | `FF_DL (38) exceeds rx_buffer_size (20)` |
+| 3 | `BUFFER_OVFLW` | `peer sent FC(Overflow) -- aborting transfer` |
+| 4 | `TIMEOUT_CR` | `N_Cr expired after 5000ms waiting for the next Consecutive Frame` |
+
+- Optional, step 2: `candump` shows the gateway's FC(Overflow) `121#320000CCCCCCCCCC`
+
+Note: `TIMEOUT_BS`, `INVALID_FS` and `WFT_OVRN` are covered by TC_CanTp_017.
 
 ---
 

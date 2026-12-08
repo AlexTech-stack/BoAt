@@ -37,16 +37,27 @@ files built under `build/debug/src/plugins/`.
 **TestSets:** [Plugins]
 
 **Preconditions:**
-- Common preconditions of this TestSet (see top of file)
+- No gateway running; `candump vcan0 -t d` running in a separate terminal
 
 **TestSteps:**
-1. Load a plugin with a config query string:
-   `BOAT_NODE_PLUGINS='<plugin>.so?{"iface":"vcan0","key":"value"}'`
-2. Verify the plugin observed the config (plugin log / behavior bound to `vcan0`)
+1. Start the gateway with a valid plugin config, then run `boat config show`:
+   `BOAT_CAN_INTERFACES=vcan0 BOAT_NODE_PLUGINS='build/debug/src/tests/traffic_plugin.so?{"iface":"vcan0","can_id":"0x456","period_ticks":1000}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+2. Stop the gateway. Start it again with malformed JSON (closing `}` missing), then run
+   `boat config show`:
+   `BOAT_CAN_INTERFACES=vcan0 BOAT_NODE_PLUGINS='build/debug/src/tests/traffic_plugin.so?{"iface":"vcan0","can_id":"0x456","period_ticks":1000' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+3. Stop the gateway. Start it again with a config the plugin rejects (the required key `out`
+   is missing), then run `boat config show`:
+   `BOAT_CAN_INTERFACES=vcan0 BOAT_NODE_PLUGINS='build/debug/src/tests/frame_meta_plugin.so?{"buses":"can"}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 
 **Expected:**
-- The JSON after `?` reaches the plugin's `initialize`; malformed JSON produces a
-  clear load-time error
+- Step 1: ID `0x456` appears about once per second, so the config reached the plugin;
+  `boat config show` lists the config exactly as given, with `"loaded": true`
+- Step 2: the gateway starts and lists the malformed text unchanged. There is **no** load-time
+  error: the host passes the config through without parsing it, and validating it is up to the
+  plugin. `traffic_plugin` still finds its keys, so `0x456` is sent as in step 1
+- Step 3: the gateway log shows `Failed to load plugin '...': Plugin initialize() failed` and
+  the plugin's own reason; `boat config show` lists `"loaded": false` with the same error. The
+  gateway keeps running (`boat frame list-ifaces` answers)
 
 ---
 

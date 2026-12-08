@@ -19,14 +19,14 @@ from the **user's perspective** — CLI, gRPC via SDK, web UIs, tools, and the w
 | [PDU] | [PDU.md](PDU.md) | 10 | Routes, cyclic schedules, I-PDU groups, signal packing, E2E metadata round-trip (runtime E2E not implemented — `backlog/pdu_e2e.md`), db inspection, plugin delegation |
 | [CanTp] | [CanTp.md](CanTp.md) | 17 | ISO 15765-2 sessions, single/multi-frame, flow control, N_Bs/N_Cr timeouts, extended/mixed/29-bit addressing, CAN FD BRS, padding, error/event reporting, always-on reception, 4095-byte FF_DL limit, malformed Flow Control (INVALID_FS / ignored short FC / WFT_OVRN) |
 | [Plugins] | [Plugins.md](Plugins.md) | 7 | Register/list/info/unload, JSON config, bus-type filtering, dual managers, replay delivery |
-| [WebUIs] | [WebUIs.md](WebUIs.md) | 14 | Launcher, Dashboard, Nodes, Commander, Recorder UI, Debug inspector, nav, gateway-down behavior, node gateway-restart resilience, plugin-based nodes, loopback bind by default + path confinement, dashboard metrics panel |
+| [WebUIs] | [WebUIs.md](WebUIs.md) | 18 | Launcher, Dashboard, Nodes, Commander, Recorder UI, Debug inspector, nav, gateway-down behavior, node gateway-restart resilience, plugin-based nodes (PDU publisher, CAN-TP segmentation, trigger length, missing plugin, gateway crash), loopback bind by default + path confinement, dashboard metrics panel |
 | [Tools] | [Tools.md](Tools.md) | 19 | PDU Editor, Trace Analyzer, Trace Editor, Eth Analyzer, dbc2boatjson, offline operation, dbc2boatjson Min/Max passed through unscaled |
 | [CLI] | [CLI.md](CLI.md) | 8 | Global flags, JSON mode, help accuracy, failure behavior, test runner, AI assistants, BOAT_HOST env var |
 | [LauncherAgent] | [LauncherAgent.md](LauncherAgent.md) | 12 | Multi-instance gateway lifecycle REST API: port auto-allocation, independent instances, duplicate-port rejection, delete-while-running rejection, host info, edit-in-place via PUT, invocation-independent path resolution, external (unmanaged) gateway discovery, node lifecycle, loopback bind by default (BREAKING), adopt an external gateway, stopped definitions persist (0600) |
 | [AdminGui] | [AdminGui.md](AdminGui.md) | 24 | PySide6 desktop client: host polling, create/start/stop via real UI actions, delete-refused-while-running dialog flow, multi-host aggregation, Interfaces/Plugins columns, New Instance dropdown pickers, Edit instance, equivalent command-line panel, paste-to-fill, Managed column + external-gateway guard, stale-selection-cleared-on-rebuild, session save/load, Nodes tab, Nodes target-gateway dropdown + paste-to-fill, cross-host target-gateway resolution, node dynamic argument fields, plugin config schema fields, Test Runs tab, test-run report viewer, Interfaces tab, dark-theme sidebar, CAN config column, node tick fields, Adopt… for external gateways |
 | [Release] | [Release.md](Release.md) | 7 | Shipped artifacts: `.deb`/`.rpm`/`.tar.gz` install and contents (amd64 + arm64), older-glibc tarball, multi-arch container image and `:latest` handling, out-of-tree plugin build against the installed header, version consistency |
 
-**Total: 201 TestCases.**
+**Total: 205 TestCases.**
 
 ## Cross-cutting TestSets (no own file)
 

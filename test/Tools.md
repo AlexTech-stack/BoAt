@@ -171,16 +171,28 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 
 **Preconditions:**
 - Common preconditions of this TestSet (see top of file)
+- A working copy of the fixture in `traces/`. The Trace Editor only opens files below
+  `traces/` and `/tmp`, and saving must not change the fixture itself:
+  `cp test/fixtures/mixed/edited.trace traces/tc_tools_010.trace`
 
 **TestSteps:**
-1. In the Trace Editor (8089), load `test/fixtures/mixed/edited.trace`; filter by CAN ID; edit one frame's
-   payload; observe the DLC field
-2. Save; reload the file
+1. In the Trace Editor (8089), select `traces/tc_tools_010.trace` and click Load
+2. Enter `0x101` in the "CAN ID" filter
+3. Click Edit on the remaining frame and shorten the payload to `010102`; observe the DLC field
+4. Still in the dialog, set DLC to `8`
+5. Set the payload to `FF010203` and click Save in the dialog
+6. Click Save in the toolbar, then Load the file again
+7. `cmp -l test/fixtures/mixed/edited.trace traces/tc_tools_010.trace`
+8. Clean up: `rm traces/tc_tools_010.trace`
 
 **Expected:**
-- Filtering narrows the table client-side; DLC auto-syncs to the edited payload
-  length (mismatch warns in red); the saved file reloads with the edit persisted and
-  all other frames byte-identical
+- Step 1: 7 frames are listed
+- Step 2: `1 / 7 frames shown`
+- Step 3: DLC changes from 4 to 3 by itself
+- Step 4: a red warning says that the DLC (8) is more than the payload (3 bytes)
+- Step 5: DLC is 4 again and the warning is gone
+- Step 6: the frame with ID `0x101` has the payload `FF010203`
+- Step 7: exactly one line is printed (`52   1 377`), so only the edited byte differs
 
 ---
 
@@ -277,13 +289,17 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. Export a results table to CSV; open it
-2. Analyze `test/fixtures/mixed/mixed.pcapng` with the Eth Analyzer
+1. In the Eth Analyzer (8090), analyze `test/fixtures/eth/capture_rich.pcap`
+2. Click "CSV" next to the heading "UDP flows" and open the downloaded `udp_flows.csv`
+3. Analyze `test/fixtures/mixed/mixed.pcapng` (20 CAN and 10 Ethernet records)
 
 **Expected:**
-- CSV matches the on-screen table (headers + rows)
-- The pcapng's Ethernet records are analyzed; CAN records are skipped silently
-  (mirror image of TC_Tools_009)
+- Step 1: "Total Frames" shows 12; the "UDP flows" table has 4 rows
+- Step 2: the CSV has one header line and the same 4 flows with the same addresses, ports and
+  frame counts. The columns are split up compared to the page: IP and port are separate, the
+  size is in bytes instead of KB, and the tags are True/False columns
+- Step 3: "Total Frames" shows 10 and there is no error: only the Ethernet records are
+  analyzed, the CAN records are skipped without a message
 
 ---
 
@@ -334,10 +350,12 @@ Common precondition: tools running (`./start_tools.sh`); sample traces available
   `SG_ OutsideTemp : 16|8@0+ (0.5,-50) [-50|77.5] "degC" ECU2`
 
 **TestSteps:**
-1. Convert with `tools/dbc2boatjson.py` as in TC_Tools_017
-2. Inspect both signals' `Min`/`Max` in the output
+1. `python3 tools/dbc2boatjson.py boat-platform/config/pdu_db.schema.json test/fixtures/dbc/sample.dbc /tmp/tc_tools_019.json --validate`
+2. `grep -E '"(SignalName|Min|Max)"' /tmp/tc_tools_019.json` and find both signals
 
 **Expected:**
-- `VehicleSpeed` Min/Max `0`/`400` and `OutsideTemp` `-50`/`77.5` -- the DBC range is already
-  physical and is passed through unscaled (#11). Before the fix they came out as `0.0/4.0`
-  and `-75.0/-11.25`
+- `VehicleSpeed`: Min `0.0`, Max `400.0`
+- `OutsideTemp`: Min `-50.0`, Max `77.5`
+
+Note: these are the ranges from the DBC, which are already physical values. Factor and offset
+must not be applied to them again (regression check for #11).
