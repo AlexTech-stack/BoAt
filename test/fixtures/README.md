@@ -63,7 +63,7 @@ places are gitignored. `--clean` removes **every** file there whose name starts 
 | `mixed/mixed.pcapng` | 20 CAN + 10 Ethernet records, one timeline |
 | `mixed/corrupt.pcapng` | `mixed.pcapng` truncated by 3 bytes |
 | `mixed/edited.trace` | 3 CAN + 2 Ethernet + 1 TCP + 1 PDU native records |
-| `pdu_db/pdu_db_mixed_signals.json` | one message with an Intel + a Motorola scaled signal |
+| `pdu_db/pdu_db_mixed_signals.json` | one message with scaled Intel and Motorola signals (one crosses a byte boundary) and two mux pages |
 | `dbc/sample.dbc` | Intel + Motorola, mux, `VAL_`, `CM_`, `GenMsgCycleTime`, scaled min/max |
 | `scenarios/` | `example_b.json`, `scenario_traffic.json`, and the two invalid scenarios |
 | `scripts/determinism_probe.py` | seeded signal-event determinism probe |

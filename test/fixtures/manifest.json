@@ -81,7 +81,7 @@
   },
   "pdu_db/pdu_db_mixed_signals.json": {
     "kind": "pdu-db",
-    "notes": "one CAN message with an Intel and a Motorola signal, both scaled",
+    "notes": "one CAN message with scaled Intel and Motorola signals (one crosses a byte boundary) and two mux pages",
     "used_by": ["TC_PDU_006", "TC_WebUIs_008"]
   },
   "dbc/sample.dbc": {

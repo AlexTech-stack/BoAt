@@ -98,18 +98,24 @@ Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
 
 **Preconditions:**
 - Database created with `python3 test/fixtures/make_fixtures.py`. It is a working copy of
-  `test/fixtures/pdu_db/pdu_db_mixed_signals.json` (a message with Intel and Motorola signals,
-  both factor/offset scaled)
-- Commander UI running (port 8082)
+  `test/fixtures/pdu_db/pdu_db_mixed_signals.json` (a message with Intel, Motorola and multiplexed
+  signals)
+- Commander UI running (port 8082); `candump vcan0` running
 
 **TestSteps:**
-1. In the Commander, load `systemtest_pdu_db_mixed_signals.json`, set signal values (e.g. MotorSpeed = 1000),
-   and send the message
-2. Decode the on-bus frame manually (or with a DBC-aware tool)
+1. Load `systemtest_pdu_db_mixed_signals.json` in the Commander. Next to "Send on", select `vcan0`
+   for the bus `Test_CAN`
+2. Expand `MixedSignals` (▸) and apply: MotorSpeed = 1000, OutsideTemp = 20, Torque = -100, Page = 1
+3. Click ↻ to send the message once
+4. Set Page = 0 and send again
 
 **Expected:**
-- Bit positions, byte order, and scaling of every signal match the database
-  definition — raw = (phys − offset) / factor at the defined start bit and length
+- Step 3: `321  [8]  D0 07 8C FC 18 01 FF 00`, with raw = (physical - offset) / factor:
+  - MotorSpeed: 1000 / 0.5 = `0x07D0`, Intel, so `D0 07`
+  - OutsideTemp: (20 + 50) / 0.5 = `0x8C`
+  - Torque: -100 / 0.1 = -1000 = `0xFC18`, Motorola across a byte boundary, so `FC 18` (#132)
+  - Page: `01`, then PageOne with its initial value `FF`
+- Step 4: `321  [8]  D0 07 8C FC 18 00 00 00`. PageOne belongs to page 1 and is not sent (#132)
 
 ---
 

@@ -133,17 +133,29 @@ via `./start_ui.sh`.
 **TestSets:** [WebUIs], [PDU]
 
 **Preconditions:**
+- Gateway running with two interfaces: `BOAT_CAN_INTERFACES=vcan0,vcan1`; `candump vcan0` running
 - `systemtest_pdu_db_mixed_signals.json` loaded in the Commander (a working copy of
   `test/fixtures/pdu_db/pdu_db_mixed_signals.json`, created with
   `python3 test/fixtures/make_fixtures.py`)
 
 **TestSteps:**
-1. Select a message, set signal values in engineering units, send
-2. Decode the on-bus frame against the database definition
+1. Next to "Send on", select `— select —` for the bus `Test_CAN`, then send `MixedSignals` once (↻)
+2. Select `vcan0` for `Test_CAN` and reload the page
+3. Send `MixedSignals` once
+4. Expand `MixedSignals` (▸) and apply MotorSpeed = 40000
+5. Tick `MixedSignals`, click "Start Selected", and stop the gateway after a few seconds. Start it
+   again after 5 s
 
 **Expected:**
-- Signal packing (start bit, length, byte order, factor/offset) matches the database
-  — same packing rules as TC_PDU_006
+- Step 1: nothing is sent; a red text says that no interface is assigned and lists the gateway's
+  interfaces (#124)
+- Step 2: `vcan0` is still selected after the reload
+- Step 3: `321  [8]  00 00 64 00 00 00 00 00`
+- Step 4: the value is rejected; the message says that 0 to 32767.5 rpm is possible
+- Step 5: `0x321` appears every ~100 ms. While the gateway is down, a red text names the message and
+  the error; afterwards the message is sent again by itself
+
+Note: TC_PDU_006 checks the signal packing.
 
 ---
 
