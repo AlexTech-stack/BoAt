@@ -366,8 +366,8 @@ results:
   - id: TC_LauncherAgent_010_loopback_bind_by_default
     verdict: OK
   - id: TC_LauncherAgent_011_adopt_external_gateway
-    verdict: NOK
-    notes: 'Listing, adopting and stopping work, also with cap_net_raw (#136). After Start the plugin is missing: the gateway was started by hand in boat-platform/ with a relative plugin path, but the agent starts it in its own folder (''cannot open shared object file''). Works with an absolute path'
+    verdict: OK
+    notes: 'Retest with dc13226: the plugin is loaded again after Stop and Start (cap_net_raw on the binary, relative plugin path). It was NOK with bad616a, because the agent did not find the relative path'
   - id: TC_LauncherAgent_012_stopped_definitions_persist
     verdict: OK
     notes: With cap_net_raw on the binary (#136)
@@ -427,7 +427,7 @@ results:
     verdict: OK
   - id: TC_AdminGui_024_adopt_external_gateway
     verdict: OK
-    notes: 'With cap_net_raw on the binary (#136), gateway without plugins. Relative plugin paths: see TC_LauncherAgent_011'
+    notes: 'With cap_net_raw on the binary (#136), gateway without plugins. With a plugin: see TC_LauncherAgent_011'
   - id: TC_Release_001_deb_install_and_contents
     verdict: NOT_TESTED
     notes: No 0.2.0 packages or image exist yet; the latest release is v0.1.1
