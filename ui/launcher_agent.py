@@ -1633,6 +1633,17 @@ def _parse_plugins_env(value: str) -> List[dict]:
     return plugins
 
 
+def _absolute_plugin_path(path: str, cwd: Optional[str]) -> str:
+    """A plugin path as it was meant in the gateway's own folder, so that it
+    still works when this agent starts the gateway again from another one.
+
+    A name without a slash stays as it is: dlopen() looks for those in the
+    library search path, not in the current folder."""
+    if cwd is None or "/" not in path or os.path.isabs(path):
+        return path
+    return os.path.normpath(os.path.join(cwd, path))
+
+
 _CONFIG_UNREADABLE = (
     "the gateway is running, but its configuration cannot be read: it belongs "
     "to another user, is still starting, or its binary has file capabilities "
@@ -1668,6 +1679,10 @@ def _external_gateway_row(pid: int) -> Optional[dict]:
         except OSError:
             gateway_bin = None
         try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            cwd = None
+        try:
             # /proc/<pid>'s ctime approximates process start time on Linux --
             # not exact, but good enough for an uptime display.
             started_at = os.stat(f"/proc/{pid}").st_ctime
@@ -1691,7 +1706,10 @@ def _external_gateway_row(pid: int) -> Optional[dict]:
         "gateway_bin": gateway_bin,
         "can_ifaces": [s for s in env.get("BOAT_CAN_INTERFACES", "").split(",") if s],
         "eth_ifaces": [s for s in env.get("BOAT_ETH_INTERFACES", "").split(",") if s],
-        "node_plugins": _parse_plugins_env(env.get("BOAT_NODE_PLUGINS", "")),
+        "node_plugins": [
+            {**p, "path": _absolute_plugin_path(p["path"], cwd)}
+            for p in _parse_plugins_env(env.get("BOAT_NODE_PLUGINS", ""))
+        ],
         "grpc_port": grpc_port,
         "tick_ms": int(tick_ms_str) if tick_ms_str.isdigit() else None,
         "tick_us": int(tick_us_str) if tick_us_str.isdigit() else None,

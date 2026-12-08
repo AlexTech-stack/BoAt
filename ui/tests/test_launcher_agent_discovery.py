@@ -38,8 +38,9 @@ def gateway(tmp_path):
     script = tmp_path / "boat_gateway"
     script.write_text(f"#!{shutil.which('sh')}\nread _\n")
     script.chmod(0o755)
-    proc = subprocess.Popen([str(script)], stdin=subprocess.PIPE, env={
-        "BOAT_CAN_INTERFACES": "vcan0,vcan1", "BOAT_GRPC_PORT": "50099"})
+    proc = subprocess.Popen([str(script)], stdin=subprocess.PIPE, cwd=tmp_path, env={
+        "BOAT_CAN_INTERFACES": "vcan0,vcan1", "BOAT_GRPC_PORT": "50099",
+        "BOAT_NODE_PLUGINS": './build/a.so?{"iface":"vcan0"},/opt/b.so,c.so'})
     assert Path(f"/proc/{proc.pid}/comm").read_text().strip() == "boat_gateway"
     yield proc
     proc.kill()
@@ -51,6 +52,16 @@ def test_readable_gateway_is_listed_with_its_config(agent, gateway):
     assert row["grpc_port"] == 50099
     assert row["can_ifaces"] == ["vcan0", "vcan1"]
     assert row["config_error"] is None
+
+
+def test_relative_plugin_paths_are_resolved_in_the_gateways_folder(agent, gateway, tmp_path):
+    # The agent may start an adopted gateway again, from another folder.
+    plugins = agent._external_gateway_row(gateway.pid)["node_plugins"]
+    assert plugins == [
+        {"path": str(tmp_path / "build/a.so"), "config": {"iface": "vcan0"}},
+        {"path": "/opt/b.so", "config": {}},
+        {"path": "c.so", "config": {}},  # dlopen() searches the library path
+    ]
 
 
 def test_unreadable_gateway_is_listed_but_not_adopted(agent, gateway, monkeypatch):

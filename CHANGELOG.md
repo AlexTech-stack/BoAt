@@ -14,7 +14,8 @@ The plugin ABI is versioned separately from the project; see
 ### Fixed
 
 - **The Launcher Agent lists and adopts gateways whose binary has `cap_net_raw` (#136).** A
-  gateway whose configuration is not readable is listed too, with the reason.
+  gateway whose configuration is not readable is listed too, with the reason. An adopted
+  gateway keeps plugins that were given with a relative path when the agent restarts it.
 - **Admin GUI:** the equivalent command line works in a shell, and quoted lines can be pasted
   (#137); selecting a test manifest preselects its environment (#142).
 - **The CLI prints one error line for TLS configuration errors and damaged trace files (#138)**

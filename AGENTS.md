@@ -494,7 +494,9 @@ agent itself sets. With `cap_net_raw` on the binary that only works because
 thread** after startup (#136; the kernel compares the reader's capabilities with
 that thread's), so never open raw sockets or start threads from there after that
 call. A gateway that is still unreadable (another user's, or an older build) is
-listed with `grpc_port: null` and a `config_error`, and adopting it returns 409. Those entries get `"id": "external:<pid>"`,
+listed with `grpc_port: null` and a `config_error`, and adopting it returns 409.
+Relative plugin paths are resolved against the gateway's own folder
+(`/proc/<pid>/cwd`), because the agent restarts an adopted gateway from its own. Those entries get `"id": "external:<pid>"`,
 `"managed": false` (vs. `true` for agent-created ones), and can be stopped
 (`POST .../external:<pid>/stop`, a plain `SIGTERM` by pid) or **adopted**
 (`POST .../external:<pid>/adopt`, optional `{"name": ...}`), which creates a
