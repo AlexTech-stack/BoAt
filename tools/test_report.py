@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as _dt
+import itertools
 import json
 import os
 import re
@@ -38,7 +39,7 @@ import textwrap
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Union
 
 try:
     import yaml
@@ -718,7 +719,7 @@ SECTION_PREFIXES = (
 )
 
 
-def section_offsets(lines: list[tuple[str, int]]) -> list[int]:
+def section_offsets(lines: list[tuple[str, LineAttr]]) -> list[int]:
     """Rendered line indices that start a detail-pane section."""
     offsets: list[int] = []
     for index, (text, _attr) in enumerate(lines):
@@ -726,6 +727,57 @@ def section_offsets(lines: list[tuple[str, int]]) -> list[int]:
         if index == 0 or stripped.startswith(SECTION_PREFIXES):
             offsets.append(index)
     return offsets
+
+
+# ── Highlighting ──────────────────────────────────────────────────────────────
+
+# One attribute for the whole line, or (length, attribute) runs.
+LineAttr = Union[int, tuple[tuple[int, int], ...]]
+
+MARKUP_BOLD_RE = re.compile(r"\*\*[^*\n]+\*\*")
+MARKUP_SECTION_RE = re.compile(r"(?m)^\*\*[A-Z]\w*:\*\*")
+MARKUP_STEP_RE = re.compile(
+    r"(?m)^\s*(?:(\d+\.)(?=\s)|(?:- )?((?:Steps? \d|[Oo]ptional|Note\b)[^:.\n]{0,24}[:.]))"
+)
+# Code spans may continue on the next line, but not past a blank line or into
+# the next list item: one stray backtick must not colour the rest of the case.
+MARKUP_BLOCK_END_RE = re.compile(r"\n(?=\s*\n|\s*(?:[-*]|\d+\.)\s)")
+MARKUP_CODE_RE = re.compile(r"`[^`]+`")
+MARKUP_FENCE_RE = re.compile(r"(?ms)^\s*```.*?^\s*```[ \t]*$")
+# Commands written without backticks, including "\\" continuation lines.
+MARKUP_COMMAND_RE = re.compile(
+    r"(?m)^[ \t]*(?:[-*][ \t]+|\d+\.[ \t]+)?"
+    r"((?:(?:sudo|boat|cansend|candump|cangw|cangen|python3|tcpdump)[ \t]|BOAT_\w+=)"
+    r"(?:[^\n]*\\\n)*[^\n]*)$"
+)
+
+
+def markup_kinds(text: str, search: str = "") -> list[str]:
+    """Classify each character: text, section, step, bold, code or match."""
+    kinds = ["text"] * len(text)
+
+    def paint(start: int, end: int, kind: str) -> None:
+        kinds[start:end] = [kind] * (end - start)
+
+    for m in MARKUP_BOLD_RE.finditer(text):
+        paint(*m.span(), "bold")
+    for m in MARKUP_SECTION_RE.finditer(text):
+        paint(*m.span(), "section")
+    for m in MARKUP_STEP_RE.finditer(text):
+        paint(*m.span(m.lastindex or 0), "step")
+    for m in MARKUP_COMMAND_RE.finditer(text):
+        paint(*m.span(1), "code")
+    start = 0
+    for end in [m.start() for m in MARKUP_BLOCK_END_RE.finditer(text)] + [len(text)]:
+        for m in MARKUP_CODE_RE.finditer(text, start, end):
+            paint(*m.span(), "code")
+        start = end
+    for m in MARKUP_FENCE_RE.finditer(text):
+        paint(*m.span(), "code")
+    if search:
+        for m in re.finditer(re.escape(search), text, re.IGNORECASE):
+            paint(*m.span(), "match")
+    return kinds
 
 
 def osc52_sequence(text: str) -> str:
@@ -1336,6 +1388,8 @@ class ReviewTUI:
         self.show_help = False
         self.show_intro = False
         self._case_scroll: tuple[str, int] = ("", 0)  # where the case was scrolled to before `!`
+        # Highlighting in the detail pane; filled in by _init_colors().
+        self.style = dict.fromkeys(("text", "section", "step", "bold", "code", "match"), 0)
         self._status = ""
         self._status_until = 0.0
         self._list_offset = 0
@@ -1388,6 +1442,9 @@ class ReviewTUI:
             "NOT_TESTED": 0,
             "header": 0,
         }
+        self.style.update(
+            section=curses.A_BOLD, step=curses.A_BOLD, bold=curses.A_BOLD, match=curses.A_REVERSE
+        )
         if not curses.has_colors():
             return
         curses.start_color()
@@ -1400,11 +1457,15 @@ class ReviewTUI:
         curses.init_pair(2, curses.COLOR_RED, background)
         curses.init_pair(3, curses.COLOR_YELLOW, background)
         curses.init_pair(4, curses.COLOR_CYAN, background)
+        curses.init_pair(5, curses.COLOR_MAGENTA, background)
         self.color["OK"] = curses.color_pair(1) | curses.A_BOLD
         self.color["NOK"] = curses.color_pair(2) | curses.A_BOLD
         self.color["INCONCLUSIVE"] = curses.color_pair(3) | curses.A_BOLD
         self.color["NOT_TESTED"] = curses.color_pair(3)
         self.color["header"] = curses.color_pair(4) | curses.A_BOLD
+        self.style["section"] = curses.color_pair(4) | curses.A_BOLD
+        self.style["step"] = curses.color_pair(5) | curses.A_BOLD
+        self.style["code"] = curses.color_pair(1)
 
     # ── key handling (separated from rendering for tests)
 
@@ -1598,6 +1659,16 @@ class ReviewTUI:
             except curses.error:
                 pass
 
+    def _draw_line(self, stdscr, y: int, x: int, text: str, attr: LineAttr) -> None:
+        if isinstance(attr, int):
+            self._safe(stdscr, y, x, text, attr)
+            return
+        start = 0
+        for length, run_attr in attr:
+            self._safe(stdscr, y, x, text[start:start + length], run_attr)
+            _, x = stdscr.getyx()  # not x + length: some characters are two columns wide
+            start += length
+
     def _draw(self, stdscr) -> None:
         import curses
 
@@ -1677,7 +1748,7 @@ class ReviewTUI:
             if idx >= len(detail_lines):
                 break
             text, attr = detail_lines[idx]
-            self._safe(stdscr, top + 1 + row, detail_x, text, attr)
+            self._draw_line(stdscr, top + 1 + row, detail_x, text, attr)
 
         if self.show_help:
             self._draw_help(stdscr, top, detail_x, detail_width, pane_height)
@@ -1702,7 +1773,7 @@ class ReviewTUI:
     def _detail_lines(self, definition, result, width: int):
         import curses
 
-        lines: list[tuple[str, int]] = []
+        lines: list[tuple[str, LineAttr]] = []
         if definition is None:
             self._section_offsets = []
             self._detail_text = "No cases match the current filter."
@@ -1734,27 +1805,35 @@ class ReviewTUI:
         self._detail_text = "\n".join(text for text, _attr in lines)
         return lines
 
-    def _intro_lines(self, definition: Definition, width: int) -> list[tuple[str, int]]:
+    def _intro_lines(self, definition: Definition, width: int) -> list[tuple[str, LineAttr]]:
         import curses
 
         heading, _, text = (definition.intro or NO_INTRO).partition("\n")
-        lines = [(heading.lstrip("# ")[:width], curses.A_BOLD)]
+        lines: list[tuple[str, LineAttr]] = [(heading.lstrip("# ")[:width], curses.A_BOLD)]
         lines.extend(self._wrap_text(text, width))
         self._section_offsets = section_offsets(lines)
         self._detail_text = definition.intro
         return lines
 
-    @staticmethod
-    def _wrap_text(text: str, width: int) -> list[tuple[str, int]]:
-        lines: list[tuple[str, int]] = []
-        for raw in text.splitlines():
-            if not raw:
-                lines.append(("", 0))
-                continue
+    def _wrap_text(self, text: str, width: int) -> list[tuple[str, LineAttr]]:
+        """Wrap to the pane width and highlight; the characters stay unchanged."""
+        text = "\n".join(raw.expandtabs() for raw in text.splitlines())
+        kinds = markup_kinds(text, self.session.filter.text)
+        lines: list[tuple[str, LineAttr]] = []
+        offset = 0
+        for raw in text.split("\n"):
             wrapped = textwrap.wrap(
                 raw, width, replace_whitespace=False, drop_whitespace=False
             ) or [raw]
-            lines.extend((line, 0) for line in wrapped)
+            start = offset
+            for line in wrapped:
+                runs = tuple(
+                    (len(list(group)), self.style[kind])
+                    for kind, group in itertools.groupby(kinds[start:start + len(line)])
+                )
+                lines.append((line, runs))
+                start += len(line)
+            offset += len(raw) + 1
         return lines
 
     def _draw_help(self, stdscr, top: int, x: int, width: int, height: int) -> None:

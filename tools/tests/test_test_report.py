@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import itertools
 import sys
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from test_report import (  # noqa: E402
     ReviewTUI,
     load_campaign,
     main,
+    markup_kinds,
     osc52_sequence,
     parse_definitions,
     resolve_definition,
@@ -518,6 +520,51 @@ def test_handle_key_toggles_testset_intro(tree):
     assert tui.show_intro is True
     tui._handle_key(None, 27)
     assert (tui.show_intro, session.detail_scroll) == (False, 0)
+
+
+def _kinds_of(text: str, search: str = "") -> dict[str, list[str]]:
+    """Highlighted pieces of ``text`` by kind."""
+    out: dict[str, list[str]] = {}
+    position = 0
+    for kind, group in itertools.groupby(markup_kinds(text, search)):
+        length = len(list(group))
+        out.setdefault(kind, []).append(text[position:position + length])
+        position += length
+    return out
+
+
+def test_markup_kinds_highlights_case_structure():
+    kinds = _kinds_of(
+        "**TestSteps:**\n1. Run `boat frame\n   send` on the **same** bus\n\n"
+        "**Expected:**\n- Step 2: it works\n"
+    )
+    assert kinds["section"] == ["**TestSteps:**", "**Expected:**"]
+    assert kinds["step"] == ["1.", "Step 2:"]
+    assert kinds["code"] == ["`boat frame\n   send`"]
+    assert kinds["bold"] == ["**same**"]
+
+
+def test_markup_kinds_commands_without_backticks():
+    kinds = _kinds_of("Setup:\n\t- sudo modprobe vcan\n3. Import:\n   boat replay import a \\\n     --x 1\nboats")
+    assert kinds["code"] == ["sudo modprobe vcan", "boat replay import a \\\n     --x 1"]
+
+
+def test_markup_kinds_stray_backtick_and_search():
+    kinds = _kinds_of("- a ` stray\n- `ok`\n- needle NEEDLE", search="needle")
+    assert kinds["code"] == ["`ok`"]
+    assert kinds["match"] == ["needle", "NEEDLE"]
+
+
+def test_wrap_text_keeps_every_character(tree):
+    """Highlighting must never change the text of a real case or intro."""
+    assert main(_args(tree, "new", "run1")) == 0
+    tui = ReviewTUI(_session(tree, "run1"))
+    for definition in parse_definitions(_ROOT / "test"):
+        for text in (definition.body, definition.intro):
+            lines = tui._wrap_text(text, 50)
+            expected = "".join(raw.expandtabs() for raw in text.splitlines())
+            assert "".join(line for line, _runs in lines) == expected, definition.id
+            assert all(sum(n for n, _attr in runs) == len(line) for line, runs in lines)
 
 
 def test_plain_review_prints_testset_intro(tree):

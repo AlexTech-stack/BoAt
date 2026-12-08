@@ -84,6 +84,10 @@ nothing. The UI needs a TTY; `--plain` (also automatic without a TTY) runs the
 same session as a line-based prompt, which is what the automated tests drive.
 `--no-notes-prompt` skips the per-verdict notes question.
 
+**Colours.** The detail pane highlights section headings (cyan), step numbers and
+"Step N:" (magenta) and commands/code (green); text found by a `/` search is shown
+inverted. Only colours are added, the text itself is unchanged.
+
 **Filters.** `f` cycles a few common kinds; `F` opens a form with **Set**,
 **Tag**, **Verdict**, **Unrecorded** and **Text** (Tab between fields, ←/→ to
 change a value, Space to toggle, Enter apply, Esc cancel, `c` clear the form).
