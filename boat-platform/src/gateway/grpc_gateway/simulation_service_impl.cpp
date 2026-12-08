@@ -491,21 +491,36 @@ grpc::Status SimulationServiceImpl::WatchSimulation(grpc::ServerContext* context
   });
   const auto unregister = [&]() { (void)sim_.state_machine().RemoveObserver(observer_token); };
 
+  // A state change is written at the next poll, the tick only every
+  // kTickInterval: it advances up to 1000 times per second.
+  constexpr auto kPollInterval = std::chrono::milliseconds(50);
+  constexpr auto kTickInterval = std::chrono::milliseconds(100);
+  auto last_write = std::chrono::steady_clock::now();
+  std::uint64_t last_tick = 0;
+
   while (!context->IsCancelled()) {
-    if (changed->exchange(false, std::memory_order_acq_rel)) {
+    const auto now = std::chrono::steady_clock::now();
+    const bool tick_due = now - last_write >= kTickInterval && sim_.clock().tick() != last_tick;
+    if (changed->exchange(false, std::memory_order_acq_rel) || tick_due) {
       boat::v1::SimulationResponse response;
-      GetSimulationState(nullptr, request, &response);
-      if (!writer->Write(response)) {
+      const grpc::Status status = GetSimulationState(nullptr, request, &response);
+      if (!status.ok()) {
         unregister();
+        return status;
+      }
+      last_write = now;
+      last_tick = response.simulation().tick();
+      if (!writer->Write(response)) {
         break;
       }
-      const auto state = sim_.state_machine().Current();
-      if (state == boat::core::SimState::STOPPED || state == boat::core::SimState::ERROR) {
-        unregister();
+      // What was written, not the current state: a transition in between must
+      // still reach the client.
+      const auto state = response.simulation().state();
+      if (state == boat::v1::SIMULATION_STATE_STOPPED || state == boat::v1::SIMULATION_STATE_ERROR) {
         break;
       }
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::this_thread::sleep_for(kPollInterval);
   }
   unregister();
   return grpc::Status::OK;

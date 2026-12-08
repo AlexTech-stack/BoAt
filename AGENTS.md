@@ -1062,6 +1062,10 @@ resumes it without rebuilding the runtime. Scenario plugins subscribe through th
 `SubscribeFrame` paths, preserving `iface`, `SELF_SENT` and Ethernet IP metadata (issue #70),
 rather than rebuilding frames from the raw CAN/Ethernet callbacks.
 
+**Gateway shutdown (#133).** SIGINT/SIGTERM first stops the tick authority and the simulation scheduler, so nothing periodic reaches the bus any more; then running RPCs get 2 s (`kShutdownGrace` in `main.cpp`) before gRPC cancels them, and only then are registries and plugins torn down. Keep the total below the 5 s after which the Launcher and the test harness send SIGKILL. A second Ctrl+C exits at once. The streaming CLI commands read through `boat_cli/stream.py`, which reconnects for `--reconnect-timeout` seconds (default 60) after a lost connection, but not if the gateway was never reachable.
+
+**Scenarios live only in `boat_config.db`** (gateway CWD), read by both `ScenarioService` and `SimulationService`. Don't add an in-memory copy: that is how a deleted scenario could still be simulated (#123).
+
 **The scenario's seed is the run's seed.** `ScenarioDef.seed` is applied with
 `DeterminismEngine::SetSeed()` at `StartSimulation` and restored by `ResetSimulation`, so
 `"seed": N` in a scenario actually decides that run's random stream (fault-injector noise and

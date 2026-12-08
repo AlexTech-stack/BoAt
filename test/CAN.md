@@ -35,8 +35,8 @@ Common precondition for all cases: gateway running with `BOAT_CAN_INTERFACES=vca
 1. Inject a frame from outside the gateway: `cansend vcan0 456#DEADBEEF`
 
 **Expected:**
-- The subscriber prints the frame with ID `0x456`, data `DEADBEEF`, iface `vcan0`,
-  and a plausible timestamp
+- The subscriber prints one line with the local time as `hh:mm:ss:ms`, for example
+  `14:03:27:512  [CAN]       vcan0  0x456  dlc=4  DE AD BE EF` (#121)
 
 ---
 

@@ -16,7 +16,7 @@ Generated file/service/RPC counts and the authoritative per-service RPC lists li
 | `ResetSimulation` | Unary | Reset to tick 0 |
 | `StopSimulation` | Unary | Terminate instance |
 | `GetSimulationState` | Unary | Query current state |
-| `WatchSimulation` | Server-streaming | Live state change events |
+| `WatchSimulation` | Server-streaming | State changes at once, tick progress at most every 100 ms |
 | `ListSimulations` | Unary | Paginated list |
 
 ### `signal.proto` — SignalService (3 RPCs)
@@ -35,7 +35,7 @@ Generated file/service/RPC counts and the authoritative per-service RPC lists li
 | `GetScenario` | Unary | Fetch scenario definition |
 | `ListScenarios` | Unary | Paginated list |
 | `ValidateScenario` | Unary | Dry-run validation |
-| `DeleteScenario` | Unary | Remove scenario |
+| `DeleteScenario` | Unary | Remove scenario (`NOT_FOUND` for an unknown id) |
 
 ### `replay.proto` — ReplayService (8 RPCs)
 

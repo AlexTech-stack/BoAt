@@ -162,8 +162,9 @@ driver selection, plugin loading, tick configuration, and shutdown.
 **Expected:**
 - Step 1: the gateway exits within 5 s, exit code 0, no crash; `0x456` stops
 - Step 2: starts normally -- no "address already in use", no stale lock files
-- Step 4: the gateway exits within 5 s with exit code 0, although both clients are still
-  connected; `0x456` stops (#133)
+- Step 4: the gateway prints `Shutting down` and exits within 5 s with exit code 0, although both
+  clients are still connected; `0x456` stops at once. `boat frame subscribe` prints that it waits up
+  to 60 s for the gateway (#133)
 - Step 5: starts normally; `0x456` is sent once per second, not twice (no old gateway is left
   running)
 - Step 6: both clients have reconnected by themselves: the node answers on `0x7E8`, and

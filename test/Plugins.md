@@ -128,7 +128,7 @@ files built under `build/debug/src/plugins/`.
 - Step 1. Message with id 0x322 is sent cyclicly.
 - Step 2. Message with id 0x321 is sent cyclicly.
 - Step 3. both plugins are shown. One in sim and one in node scope.
-- Step 4. simulation shall stop (State 4) and message 0x321 is not sent any more.
+- Step 4. simulation shall stop (`STOPPED`) and message 0x321 is not sent any more.
 - Step 5. The sim plugin is removed, the node plugin keeps running unaffected.
 
 ---

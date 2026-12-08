@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
-import os
+import ipaddress
+import json
 import sys
+from datetime import datetime
+from typing import Annotated
 
 import grpc
 import typer
@@ -16,8 +19,19 @@ from boat.v1 import frame_pb2
 from boat.client import BoAtClient
 
 from .output import print_error
+from .stream import DEFAULT_RECONNECT_TIMEOUT, ReconnectTimeout, follow
 
 frame_app = typer.Typer()
+
+_BUS_TYPES = {
+    "CAN": frame_pb2.Frame.CAN,
+    "CANFD": frame_pb2.Frame.CANFD,
+    "ETHERNET": frame_pb2.Frame.ETHERNET,
+    "TCP": frame_pb2.Frame.TCP,
+    "PDU": frame_pb2.Frame.PDU,
+}
+_CAN_FLAGS = ((0x10, "EXT"), (0x20, "RTR"), (0x04, "FD"), (0x01, "BRS"), (0x02, "ESI"), (0x08, "SELF"))
+_ETH_FLAGS = ((0x01, "SELF"),)
 
 
 def _parse_hex(hex_str: str) -> bytes:
@@ -87,17 +101,10 @@ def send_frame(
         print_error(f"Invalid numeric value: {e}")
         sys.exit(1)
 
-    bt_map = {
-        "CAN": frame_pb2.Frame.CAN,
-        "CANFD": frame_pb2.Frame.CANFD,
-        "ETHERNET": frame_pb2.Frame.ETHERNET,
-        "TCP": frame_pb2.Frame.TCP,
-        "PDU": frame_pb2.Frame.PDU,
-    }
-    bt = bt_map.get(bus_type.upper())
+    bt = _BUS_TYPES.get(bus_type.upper())
     if bt is None:
         print_error(f"Unknown bus type: {bus_type}. "
-                     f"Valid: {', '.join(bt_map.keys())}")
+                     f"Valid: {', '.join(_BUS_TYPES)}")
         sys.exit(1)
     if bt == frame_pb2.Frame.TCP:
         print_error(
@@ -149,54 +156,98 @@ def send_frame(
         sys.exit(1)
 
 
+def _flag_names(flags: int, names: tuple[tuple[int, str], ...]) -> list[str]:
+    return [name for bit, name in names if flags & bit]
+
+
+def _can_id(can: frame_pb2.CanMetadata) -> str:
+    return f"0x{can.can_id:08X}" if can.flags & 0x10 else f"0x{can.can_id:03X}"
+
+
+def _ip(address: bytes) -> str:
+    return str(ipaddress.ip_address(address)) if len(address) in (4, 16) else ""
+
+
+def _frame_dict(frame: frame_pb2.Frame) -> dict:
+    """A frame as JSON-ready data: payload, MACs and IPs as readable text."""
+    out = {
+        "timestamp_ns": frame.timestamp_ns,
+        "bus_type": frame_pb2.Frame.BusType.Name(frame.bus_type),
+        "iface": frame.iface,
+        "payload": frame.payload.hex().upper(),
+    }
+    if frame.HasField("can"):
+        out |= {"can_id": _can_id(frame.can), "dlc": frame.can.dlc,
+                "flags": _flag_names(frame.can.flags, _CAN_FLAGS)}
+    elif frame.HasField("eth"):
+        eth = frame.eth
+        out |= {"src_mac": eth.src_mac.hex(":"), "dst_mac": eth.dst_mac.hex(":"),
+                "ethertype": f"0x{eth.ethertype:04X}", "vlan_id": eth.vlan_id,
+                "src_ip": _ip(eth.src_ip), "dst_ip": _ip(eth.dst_ip),
+                "flags": _flag_names(eth.flags, _ETH_FLAGS)}
+    elif frame.HasField("tcp"):
+        out |= {"src_ip": _ip(frame.tcp.src_ip), "dst_ip": _ip(frame.tcp.dst_ip),
+                "src_port": frame.tcp.src_port, "dst_port": frame.tcp.dst_port}
+    elif frame.HasField("pdu"):
+        out["pdu_id"] = f"0x{frame.pdu.pdu_id:03X}"
+    return out
+
+
+def _frame_line(frame: frame_pb2.Frame) -> str:
+    """One line per frame: local time as hh:mm:ss:ms, bus, metadata, payload."""
+    d = _frame_dict(frame)
+    seconds, ns = divmod(frame.timestamp_ns, 1_000_000_000)
+    clock = datetime.fromtimestamp(seconds).strftime("%H:%M:%S") + f":{ns // 1_000_000:03d}"
+    if "can_id" in d:
+        info = [d["can_id"], f"dlc={d['dlc']}"]
+    elif "ethertype" in d:
+        info = [f"{d['src_mac']} -> {d['dst_mac']}", f"type={d['ethertype']}"]
+        if d["vlan_id"]:
+            info.append(f"vlan={d['vlan_id']}")
+        if d["src_ip"] or d["dst_ip"]:
+            info.append(f"{d['src_ip'] or '-'} -> {d['dst_ip'] or '-'}")
+    elif "src_port" in d:
+        info = [f"{d['src_ip'] or '-'}:{d['src_port']} -> {d['dst_ip'] or '-'}:{d['dst_port']}"]
+    else:
+        info = [f"pdu_id={d['pdu_id']}"] if "pdu_id" in d else []
+    if "can_id" not in d:
+        info.append(f"[{len(frame.payload)}B]")
+    if d.get("flags"):
+        info.append("flags=" + ",".join(d["flags"]))
+    return "  ".join([clock, f"{'[' + d['bus_type'] + ']':<10}", d["iface"] or "-", *info,
+                      frame.payload.hex(" ").upper() or "(empty)"])
+
+
 @frame_app.command("subscribe")
 def subscribe_frames(
     ctx: typer.Context,
     bus_types: str = typer.Option(
-        "", "--bus-types", help="Comma-separated: CAN,ETHERNET,TCP,PDU (empty = all)"),
+        "", "--bus-types", help="Comma-separated: CAN,CANFD,ETHERNET,TCP,PDU (empty = all)"),
     iface: str = typer.Option("", "--iface", "-i", help="Interface filter"),
+    reconnect_timeout: Annotated[float, ReconnectTimeout] = DEFAULT_RECONNECT_TIMEOUT,
 ) -> None:
-    """Stream unified Frames from the gateway."""
+    """Stream unified Frames from the gateway.
+
+    Prints one line per frame with the local time as hh:mm:ss:ms. With the
+    global --json option, each line is a JSON object.
+    """
     client = ctx.obj["client"]
+    json_mode = ctx.obj["json_mode"]
 
-    req = frame_pb2.SubscribeFramesRequest()
-    if iface:
-        req.iface_filter = iface
+    req = frame_pb2.SubscribeFramesRequest(iface_filter=iface)
+    for name in filter(None, (n.strip().upper() for n in bus_types.split(","))):
+        if name not in _BUS_TYPES:
+            print_error(f"Unknown bus type: {name}. Valid: {', '.join(_BUS_TYPES)}")
+            sys.exit(2)
+        req.bus_types.append(_BUS_TYPES[name])
 
-    if bus_types:
-        for bt_name in bus_types.split(","):
-            bt_name = bt_name.strip().upper()
-            bt_map = {
-                "CAN": frame_pb2.Frame.CAN,
-                "CANFD": frame_pb2.Frame.CANFD,
-                "ETHERNET": frame_pb2.Frame.ETHERNET,
-                "TCP": frame_pb2.Frame.TCP,
-                "PDU": frame_pb2.Frame.PDU,
-            }
-            if bt_name in bt_map:
-                req.bus_types.append(bt_map[bt_name])
-
-    typer.echo(f"Subscribing to frames (bus_types={bus_types or 'all'})...")
+    if not json_mode:
+        typer.echo(f"Subscribing to frames (bus_types={bus_types or 'all'})...")
 
     try:
-        for frame in client.frame.SubscribeFrames(req):
-            bt_name = frame_pb2.Frame.BusType.Name(frame.bus_type)
-            iface_str = frame.iface or "-"
-            payload_hex = frame.payload.hex() if frame.payload else "(empty)"
-            extra = ""
-            if frame.HasField("can"):
-                extra = f" can_id=0x{frame.can.can_id:03X} dlc={frame.can.dlc}"
-            elif frame.HasField("eth"):
-                extra = f" eth={frame.eth.ethertype:#06x}"
-            elif frame.HasField("tcp"):
-                extra = f" tcp={frame.tcp.src_port}->{frame.tcp.dst_port}"
-            elif frame.HasField("pdu"):
-                extra = f" pdu_id=0x{frame.pdu.pdu_id:03X}"
-            extra += f" [{len(frame.payload)}B]"
-            typer.echo(f"[{bt_name}] {iface_str} {extra}  {payload_hex}")
+        for frame in follow(ctx, lambda: client.frame.SubscribeFrames(req), reconnect_timeout):
+            typer.echo(json.dumps(_frame_dict(frame)) if json_mode else _frame_line(frame))
     except grpc.RpcError as e:
-        if e.code() == grpc.StatusCode.CANCELLED:
-            return
         print_error(f"RPC error [{e.code().name}]: {e.details()}")
         sys.exit(1)
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import struct
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -15,8 +16,8 @@ import pytest
 import grpc
 from typer.testing import CliRunner
 
-from boat.v1 import can_tp_pb2, fault_pb2, metrics_pb2
-from boat_cli import completions
+from boat.v1 import can_tp_pb2, fault_pb2, frame_pb2, metrics_pb2
+from boat_cli import completions, stream
 from boat_cli.main import app
 
 runner = CliRunner()
@@ -908,3 +909,135 @@ def test_message_name_completion_filters_by_bus_type() -> None:
                              (completions.complete_eth_msg_name, {"ETH"}),
                              (completions.complete_pdu_msg_name, {"ETH_PDU"})):
         assert sorted(complete(ctx, "")) == sorted(n for n, t in types.items() if t in wanted)
+
+
+# ── boat frame subscribe (#121) ──────────────────────────────────────────────
+
+def _subscribe(stream, *args: str, json_mode: bool = False):
+    """Run `boat frame subscribe` on a fake stream; returns (result, requests)."""
+    requests: list = []
+
+    def open_stream(request):
+        requests.append(request)
+        return stream() if callable(stream) else iter(stream)
+
+    client = SimpleNamespace(frame=SimpleNamespace(SubscribeFrames=open_stream))
+    with patch("boat_cli.main.BoAtClient", return_value=client):
+        result = runner.invoke(app, [*(["--json"] if json_mode else []), "frame", "subscribe", *args])
+    return result, requests
+
+
+_TIME_NS = 1_700_000_000_512_000_000
+_TIME = datetime.fromtimestamp(1_700_000_000).strftime("%H:%M:%S") + ":512"
+_CAN_FRAME = frame_pb2.Frame(
+    bus_type=frame_pb2.Frame.CAN, iface="vcan0", timestamp_ns=_TIME_NS, payload=b"\xde\xad\xbe\xef",
+    can=frame_pb2.CanMetadata(can_id=0x456, dlc=4))
+_FD_FRAME = frame_pb2.Frame(
+    bus_type=frame_pb2.Frame.CANFD, iface="vcan0", timestamp_ns=_TIME_NS, payload=b"\x01",
+    can=frame_pb2.CanMetadata(can_id=0x123, dlc=1, flags=0x10 | 0x08 | 0x04 | 0x01))
+_ETH_FRAME = frame_pb2.Frame(
+    bus_type=frame_pb2.Frame.ETHERNET, iface="veth0", timestamp_ns=_TIME_NS, payload=b"\xde\xad",
+    eth=frame_pb2.EthMetadata(src_mac=bytes.fromhex("020000000001"), dst_mac=bytes.fromhex("020000000002"),
+                              ethertype=0x88B5, dst_ip=bytes([10, 0, 0, 1])))
+
+
+def test_frame_subscribe_prints_all_metadata() -> None:
+    result, _ = _subscribe([_CAN_FRAME, _FD_FRAME, _ETH_FRAME])
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[1:] == [
+        f"{_TIME}  [CAN]       vcan0  0x456  dlc=4  DE AD BE EF",
+        f"{_TIME}  [CANFD]     vcan0  0x00000123  dlc=1  flags=EXT,FD,BRS,SELF  01",
+        f"{_TIME}  [ETHERNET]  veth0  02:00:00:00:00:01 -> 02:00:00:00:00:02  type=0x88B5  "
+        "- -> 10.0.0.1  [2B]  DE AD",
+    ]
+
+
+def test_frame_subscribe_json_has_one_object_per_line() -> None:
+    result, _ = _subscribe([_CAN_FRAME, _ETH_FRAME], json_mode=True)
+    can_frame, eth_frame = map(json.loads, result.output.splitlines())
+    assert can_frame == {"timestamp_ns": _TIME_NS, "bus_type": "CAN", "iface": "vcan0",
+                         "payload": "DEADBEEF", "can_id": "0x456", "dlc": 4, "flags": []}
+    assert eth_frame["src_mac"] == "02:00:00:00:00:01" and eth_frame["dst_ip"] == "10.0.0.1"
+
+
+def test_frame_subscribe_rejects_unknown_bus_type() -> None:
+    """An unknown name used to be ignored, which subscribed to everything."""
+    result, requests = _subscribe([], "--bus-types", "eth")
+    assert result.exit_code == 2 and "Unknown bus type: ETH" in result.output
+    assert not requests
+    result, requests = _subscribe([], "--bus-types", "can, ethernet")
+    assert list(requests[0].bus_types) == [frame_pb2.Frame.CAN, frame_pb2.Frame.ETHERNET]
+
+
+# ── streams that survive a gateway restart (#133) ────────────────────────────
+
+class _StreamError(grpc.RpcError):
+    def __init__(self, code=grpc.StatusCode.UNAVAILABLE):
+        self._code = code
+
+    def code(self):
+        return self._code
+
+    def details(self):
+        return "gone"
+
+
+def _streams(*runs):
+    """Each opened stream yields the items of the next run and raises its error."""
+    remaining = iter(runs)
+
+    def open_stream():
+        for item in next(remaining):
+            if isinstance(item, Exception):
+                raise item
+            yield item
+
+    return open_stream
+
+
+def test_stream_continues_after_a_gateway_restart(monkeypatch) -> None:
+    monkeypatch.setattr(stream, "_RETRY_S", 0.001)
+    for code in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.CANCELLED):
+        result, requests = _subscribe(_streams(
+            [_CAN_FRAME, _StreamError(code)], [_StreamError()], [_StreamError()], [_CAN_FRAME]))
+        assert result.exit_code == 0, result.output
+        assert len(requests) == 4
+        assert result.output.count("DE AD BE EF") == 2
+        assert result.output.count("Waiting up to 60 s") == 1
+        assert result.output.count("Connected again.") == 1
+
+
+def test_stream_gives_up(monkeypatch) -> None:
+    monkeypatch.setattr(stream, "_RETRY_S", 0.001)
+    endless = (run for run in [[_CAN_FRAME, _StreamError()], *([[_StreamError()]] * 10_000)])
+    result, requests = _subscribe(_streams(*endless), "--reconnect-timeout", "0.05")
+    assert result.exit_code == 1 and "RPC error [UNAVAILABLE]: gone" in result.output
+    assert len(requests) > 2
+
+
+def test_stream_does_not_wait_if_there_never_was_a_gateway() -> None:
+    """TC_CLI_004: a wrong address must fail at once."""
+    result, requests = _subscribe(_streams([_StreamError()]))
+    assert result.exit_code == 1 and len(requests) == 1
+    assert "Waiting" not in result.output
+
+
+def test_stream_without_reconnect_and_with_other_errors() -> None:
+    result, requests = _subscribe(_streams([_CAN_FRAME, _StreamError()]), "--reconnect-timeout", "0")
+    assert result.exit_code == 1 and len(requests) == 1
+    result, requests = _subscribe(_streams([_CAN_FRAME, _StreamError(grpc.StatusCode.INVALID_ARGUMENT)]))
+    assert result.exit_code == 1 and len(requests) == 1
+
+
+# ── simulation states (#122) ─────────────────────────────────────────────────
+
+def test_sim_state_is_a_name_in_text_and_a_number_in_json() -> None:
+    with patch("boat_cli.main.BoAtClient", return_value=_fake_client()) as factory:
+        factory.return_value.simulation.WatchSimulation = Mock(return_value=[
+            SimpleNamespace(simulation=SimpleNamespace(simulation_id="sim-1", tick=tick, state=2))
+            for tick in (10, 20)])
+        result = runner.invoke(app, ["sim", "watch", "sim-1"])
+        assert result.output.splitlines() == ["sim-1  tick 10  RUNNING", "sim-1  tick 20  RUNNING"]
+        result = runner.invoke(app, ["--json", "sim", "watch", "sim-1"])
+        assert json.loads(result.output.splitlines()[0]) == [{"simulation_id": "sim-1", "tick": 10, "state": 2}]
+        assert "IDLE" in runner.invoke(app, ["sim", "list"]).output

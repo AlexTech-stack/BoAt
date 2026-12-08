@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import sys
+from typing import Annotated
 
 import grpc
 import typer
@@ -13,6 +14,7 @@ import typer
 from boat.metrics_node import MetricsNode
 
 from .output import print_error, print_table
+from .stream import DEFAULT_RECONNECT_TIMEOUT, ReconnectTimeout, follow
 
 metrics_app = typer.Typer(help="Read or stream gateway metrics.")
 
@@ -38,11 +40,14 @@ def get_metrics(
 
 
 @metrics_app.command("watch")
-def watch_metrics(ctx: typer.Context) -> None:
+def watch_metrics(
+    ctx: typer.Context,
+    reconnect_timeout: Annotated[float, ReconnectTimeout] = DEFAULT_RECONNECT_TIMEOUT,
+) -> None:
     """Stream gateway-scoped metric points until interrupted (Ctrl-C)."""
     node = MetricsNode(ctx.obj["client"])
     try:
-        for point in node.stream():
+        for point in follow(ctx, node.stream, reconnect_timeout):
             print_table(
                 ["name", "value", "tick"],
                 [[point.name, point.value, point.tick]],
@@ -52,7 +57,5 @@ def watch_metrics(ctx: typer.Context) -> None:
     except KeyboardInterrupt:
         return
     except grpc.RpcError as exc:
-        if exc.code() == grpc.StatusCode.CANCELLED:
-            return
         print_error(f"RPC error [{exc.code().name}]: {exc.details()}")
         sys.exit(1)

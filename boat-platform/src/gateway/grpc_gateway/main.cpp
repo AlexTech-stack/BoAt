@@ -64,8 +64,12 @@
 
 namespace {
 std::shared_ptr<grpc::Server> g_server;
-boat::core::TickScheduler* g_scheduler = nullptr;
 std::atomic<bool> g_shutdown_requested{false};
+std::atomic<bool> g_shutdown_started{false};
+// How long running RPCs may take to finish after a shutdown request. Streams
+// never finish by themselves, so with a connected client this is also how long
+// the shutdown takes. Launcher and test harness send SIGKILL after 5 s.
+constexpr std::chrono::seconds kShutdownGrace{2};
 constexpr std::uint64_t kGatewayDeterminismSeed = 777;
 
 std::array<std::uint8_t, 6> ReadInterfaceMac(const std::string& iface) {
@@ -289,7 +293,7 @@ void RefuseIfPortInUse(int port) {
   }
 }
 
-void HandleSignal(int) {
+void HandleSignal(int signal) {
   // Signal handlers may only call async-signal-safe functions.
   // grpc::Server::Shutdown() acquires internal Abseil mutexes and is not
   // signal-safe -- calling it directly here can land while the main thread
@@ -297,6 +301,12 @@ void HandleSignal(int) {
   // deadlock detector then aborts on. Just flip a flag; the actual
   // Shutdown()/Stop() calls happen on the dedicated watcher thread in
   // main() below.
+  //
+  // A second Ctrl+C exits at once. "Second" means after the watcher has seen
+  // the first: a terminal and a parent process may both pass on the same one.
+  if (signal == SIGINT && g_shutdown_started.load(std::memory_order_relaxed)) {
+    _exit(128 + SIGINT);
+  }
   g_shutdown_requested.store(true, std::memory_order_relaxed);
 }
 }  // namespace
@@ -840,20 +850,25 @@ int main() {
       }
     }
   }
-  g_scheduler = &sim.scheduler();
-
   // Shutdown() must not be called from the signal handler itself (see
   // HandleSignal); this thread polls the flag it sets and performs the
   // actual shutdown from a normal thread context instead.
-  std::thread shutdown_watcher([] {
+  //
+  // Ticking stops first, so that nothing is sent periodically from here on.
+  // Waiting for the clients first left a gateway that looked stopped but kept
+  // driving the bus next to its replacement (#133). The rest of the teardown
+  // has to wait: running RPCs still use the registries and plugins.
+  std::thread shutdown_watcher([&sim, &tick_authority] {
     while (!g_shutdown_requested.load(std::memory_order_relaxed)) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
+    g_shutdown_started.store(true, std::memory_order_relaxed);
+    std::fprintf(stderr, "[Gateway] Shutting down, client connections are closed within %lld s...\n",
+                 static_cast<long long>(kShutdownGrace.count()));
+    sim.scheduler().Stop();
+    tick_authority.Stop();
     if (g_server) {
-      g_server->Shutdown();
-    }
-    if (g_scheduler != nullptr) {
-      g_scheduler->Stop();
+      g_server->Shutdown(std::chrono::system_clock::now() + kShutdownGrace);
     }
   });
 

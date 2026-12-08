@@ -4,8 +4,8 @@
 #pragma once
 
 #include <mutex>
+#include <optional>
 #include <string>
-#include <unordered_map>
 
 #include <grpcpp/grpcpp.h>
 
@@ -31,10 +31,14 @@ class ScenarioServiceImpl final : public boat::v1::ScenarioService::Service {
                               boat::v1::DeleteScenarioResponse* response) override;
 
  private:
+  std::optional<boat::v1::Scenario> Load(const std::string& scenario_id);
+
   GatewayContext& ctx_;
+  // The only place scenarios live. SimulationService reads the same table, so
+  // a second copy in memory meant that a deleted scenario could still be
+  // simulated, and that a restarted gateway did not list the ones it had (#123).
   boat::store::SqliteTomlConfigStore config_store_;
-  std::unordered_map<std::string, boat::v1::Scenario> scenarios_;
-  std::mutex scenarios_mutex_;
+  std::mutex store_mutex_;
 };
 
 }  // namespace boat::gateway

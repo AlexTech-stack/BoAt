@@ -51,7 +51,9 @@ still registered as `veth0` (no `raw:` in `--iface`/`--eth-iface`).
    sends one frame on a raw socket)
 
 **Expected:**
-- The subscriber prints the frame with correct src/dst MAC, EtherType, and payload
+- The subscriber prints one line with the local time as `hh:mm:ss:ms`, for example
+  `14:03:27:512  [ETHERNET]  veth0  02:00:00:00:00:01 -> 02:00:00:00:00:02  type=0x88B5  [4B]  DE AD BE EF`
+  (#121). The payload may be padded with zeros to the minimum Ethernet length
 
 ---
 

@@ -96,7 +96,8 @@ built (`cmake --build --preset debug`, giving
 
 **Expected:**
 - List shows both simulations with correct states
-- Watch streams live state/tick updates until interrupted with Ctrl+C
+- Watch prints one line about every 100 ms with a rising tick and the state `RUNNING`, until
+  interrupted with Ctrl+C (#122)
 
 ---
 

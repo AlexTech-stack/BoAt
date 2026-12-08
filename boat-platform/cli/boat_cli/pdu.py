@@ -19,6 +19,7 @@ from .completions import (
     complete_transport,
 )
 from .output import print_error, print_table
+from .stream import DEFAULT_RECONNECT_TIMEOUT, ReconnectTimeout, follow
 
 pdu_app = typer.Typer(help="PDU routing, transmission and group commands.")
 
@@ -424,12 +425,12 @@ def subscribe_pdus(
     ctx: typer.Context,
     ids:   Annotated[Optional[List[str]], typer.Option("--id", help="PDU ID to subscribe (repeatable, default: all).")] = None,
     count: Annotated[int, typer.Option("--count", help="Stop after N PDUs (0 = unlimited).")] = 0,
+    reconnect_timeout: Annotated[float, ReconnectTimeout] = DEFAULT_RECONNECT_TIMEOUT,
 ) -> None:
     """Stream incoming PDU frames from the gateway."""
     pdu_ids = [int(i, 0) for i in (ids or [])]
-    stream  = ctx.obj["client"].pdu.SubscribePdus(
-        pdu_pb2.SubscribePdusRequest(pdu_ids=pdu_ids)
-    )
+    request = pdu_pb2.SubscribePdusRequest(pdu_ids=pdu_ids)
+    stream  = follow(ctx, lambda: ctx.obj["client"].pdu.SubscribePdus(request), reconnect_timeout)
     received = 0
     try:
         for frame in stream:
@@ -447,5 +448,3 @@ def subscribe_pdus(
                 break
     except grpc.RpcError as ex:
         _rpc_error(ex)
-    finally:
-        stream.cancel()

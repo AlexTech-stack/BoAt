@@ -5,10 +5,15 @@
 
 #include <algorithm>
 #include <exception>
+#include <string_view>
+#include <variant>
 #include <vector>
 
 namespace boat::gateway {
 namespace {
+constexpr const char* kContentPrefix = "scenario.";
+constexpr const char* kNamePrefix = "scenario_name.";
+
 std::size_t ParseToken(const std::string& token) {
   if (token.empty()) {
     return 0;
@@ -44,22 +49,37 @@ grpc::Status ScenarioServiceImpl::CreateScenario(grpc::ServerContext*, const boa
     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, ex.what());
   }
   {
-    std::lock_guard<std::mutex> lock(scenarios_mutex_);
-    scenarios_[request->scenario().scenario_id()] = request->scenario();
+    std::lock_guard<std::mutex> lock(store_mutex_);
+    config_store_.Set(kNamePrefix + request->scenario().scenario_id(), request->scenario().name());
+    config_store_.Set(kContentPrefix + request->scenario().scenario_id(), request->scenario().content());
   }
-  config_store_.Set("scenario." + request->scenario().scenario_id(), request->scenario().content());
   *response->mutable_scenario() = request->scenario();
   return grpc::Status::OK;
 }
 
+std::optional<boat::v1::Scenario> ScenarioServiceImpl::Load(const std::string& scenario_id) {
+  const auto content = config_store_.Get(kContentPrefix + scenario_id);
+  if (!content.has_value() || !std::holds_alternative<std::string>(*content)) {
+    return std::nullopt;
+  }
+  // Scenarios stored before 0.2.0 have no name entry.
+  const auto name = config_store_.Get(kNamePrefix + scenario_id);
+  boat::v1::Scenario scenario;
+  scenario.set_scenario_id(scenario_id);
+  scenario.set_name(name.has_value() && std::holds_alternative<std::string>(*name) ? std::get<std::string>(*name)
+                                                                                   : scenario_id);
+  scenario.set_content(std::get<std::string>(*content));
+  return scenario;
+}
+
 grpc::Status ScenarioServiceImpl::GetScenario(grpc::ServerContext*, const boat::v1::GetScenarioRequest* request,
                                               boat::v1::ScenarioResponse* response) {
-  std::lock_guard<std::mutex> lock(scenarios_mutex_);
-  const auto it = scenarios_.find(request->scenario_id());
-  if (it == scenarios_.end()) {
+  std::lock_guard<std::mutex> lock(store_mutex_);
+  const auto scenario = Load(request->scenario_id());
+  if (!scenario.has_value()) {
     return grpc::Status(grpc::StatusCode::NOT_FOUND, "scenario not found");
   }
-  *response->mutable_scenario() = it->second;
+  *response->mutable_scenario() = *scenario;
   return grpc::Status::OK;
 }
 
@@ -67,10 +87,11 @@ grpc::Status ScenarioServiceImpl::ListScenarios(grpc::ServerContext*, const boat
                                                 boat::v1::ListScenariosResponse* response) {
   std::vector<boat::v1::Scenario> values;
   {
-    std::lock_guard<std::mutex> lock(scenarios_mutex_);
-    values.reserve(scenarios_.size());
-    for (const auto& [_, scenario] : scenarios_) {
-      values.push_back(scenario);
+    std::lock_guard<std::mutex> lock(store_mutex_);
+    for (const std::string& key : config_store_.Keys(kContentPrefix)) {
+      if (const auto scenario = Load(key.substr(std::string_view(kContentPrefix).size()))) {
+        values.push_back(*scenario);
+      }
     }
   }
   const std::size_t offset = ParseToken(request->page().page_token());
@@ -104,8 +125,12 @@ grpc::Status ScenarioServiceImpl::ValidateScenario(grpc::ServerContext*, const b
 
 grpc::Status ScenarioServiceImpl::DeleteScenario(grpc::ServerContext*, const boat::v1::DeleteScenarioRequest* request,
                                                  boat::v1::DeleteScenarioResponse* response) {
-  std::lock_guard<std::mutex> lock(scenarios_mutex_);
-  response->set_deleted(scenarios_.erase(request->scenario_id()) > 0);
+  std::lock_guard<std::mutex> lock(store_mutex_);
+  config_store_.Erase(kNamePrefix + request->scenario_id());
+  if (!config_store_.Erase(kContentPrefix + request->scenario_id())) {
+    return grpc::Status(grpc::StatusCode::NOT_FOUND, "scenario not found");
+  }
+  response->set_deleted(true);
   return grpc::Status::OK;
 }
 
