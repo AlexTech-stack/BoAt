@@ -34,7 +34,8 @@ Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
 
 **TestSteps:**
 1. `boat pdu route --id 0x100 --transport can --iface vcan0 --send-type cyclic --cycle-ms 100`
-2. Observe the bus for ≥ 3 seconds
+2. `boat pdu send --id 0x100 --data AABBCCDD`
+3. Observe the bus for ≥ 3 seconds
 
 **Expected:**
 - The PDU's frame appears every ~100 ms (within tick resolution), continuously,
@@ -150,11 +151,12 @@ Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
 **TestSets:** [PDU], [Frame]
 
 **Preconditions:**
-- pdu_router loaded; a route for PDU 0x100 exists
+- pdu_router loaded
+- a route for PDU 0x100 exists e.g. `boat pdu route --id 0x100 --transport can --iface vcan0`
 
 **TestSteps:**
 1. Send a PDU bus-type frame via the unified service:
-   `boat frame send --bus-type pdu ...` (or `FrameService.SendFrame` from the SDK)
+   `boat frame send --bus-type pdu --data 001122 --pdu-id 0x100` (or `FrameService.SendFrame` from the SDK)
 
 **Expected:**
 - The frame is dispatched to the pdu_router plugin (not written to a wire directly)

@@ -18,6 +18,7 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 **TestSets:** [Replay], [CAN], [CLI]
 
 **Preconditions:**
+- Running gateway: `BOAT_CAN_INTERFACES=vcan0,vcan1 BOAT_ETH_INTERFACES=raw:veth0 ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 - `test/fixtures/can/recording.blf` with known frame count N = 432; `candump vcan0` running
 
 **TestSteps:**
@@ -66,16 +67,21 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 **TestSets:** [Replay], [CAN]
 
 **Preconditions:**
-- A trace spanning ~10 s of bus time
+- A trace at least one cyclic message e.g. `test/fixtures/can/recording.blf`
+- observe the message to see its cycle time. e.g candump vcan0 -t d
 
 **TestSteps:**
-1. Replay with `--speed 2.0`; measure wall-clock duration
-2. Replay with `--speed 0.5`; measure
-3. Replay with `--speed 0` (max)
+1. Replay with `boat trace replay test/fixtures/can/recording.blf --channel 4 --id 0x040 --buses vcan0 --speed 1.0`
+2. Replay with `--speed 2.0`
+3. Replay with `--speed 0.5`
+4. Replay with `--speed 0`
 
 **Expected:**
-- Durations ≈ 5 s, ≈ 20 s, and "as fast as possible" respectively (per-frame gRPC
-  round-trip is the floor for max speed)
+- compare the observed cycletimes.
+- Step 1: regular cycle time
+- Step 2: half the regular cycletime
+- Step 3: double the regular cycletime
+- Step 4: "as fast as possible" respectively (per-frame gRPC round-trip is the floor for max speed)
 
 ---
 
@@ -224,7 +230,8 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 
 **TestSteps:**
 1. `boat replay import test/fixtures/eth/capture.pcap --trace-id eth2 --ip-map 10.10.10.10=192.168.0.100,10.10.10.11=192.168.0.101 --ip-filter 192.168.0.100`
-2. Stream and capture with tcpdump
+2. capture with tcpdump `sudo tcpdump -i veth1 -n -v`
+3. stream via `boat replay stream --trace eth2 --eth-iface veth0`
 
 **Expected:**
 - Only packets involving the rewritten 192.168.0.100 are replayed; the mapping table
@@ -253,16 +260,67 @@ would see nothing — see `Ethernet.md`); CLI installed; fixtures available unde
 **TestSets:** [Replay], [Ethernet]
 
 **Preconditions:**
-- `test/fixtures/eth/capture_rich.pcap` (IPv6 UDP, ICMPv6, and a packet with a
-  Hop-by-Hop extension header)
+- `test/fixtures/eth/capture_rich.pcap`. Its 3 IPv6 packets are all sent from `fe80::1` to
+  `fe80::2`: one UDP, one ICMPv6 echo request, and one UDP behind a Hop-by-Hop header.
+- A `veth0`/`veth1` pair exists and both ends are up.
+- sudo tcpdump -i veth1 -nn -e -vv -xx 'ip6' | tee /tmp/tc_replay_015_ipv6.txt
+
 
 **TestSteps:**
-1. Import with `--ethertype ipv6 --ip-map <orig>=fe80::100,...`, stream, capture
+
+1. Original IPv6 packets for comparison: `tcpdump -nn -e -r test/fixtures/eth/capture_rich.pcap 'ip6'`
+2. Import only the IPv6 packets and apply ip-map:
+   boat replay import test/fixtures/eth/capture_rich.pcap \
+     --trace-id replay015-ipv6 \
+     --ethertype ipv6 \
+     --ip-map fe80::1=fe80::100,fe80::2=fe80::200
+
+3. Stream the whole IPv6 subset to `veth0`:
+   boat replay stream --trace replay015-ipv6 --eth-iface veth0
+
+4. Import only L4 UDP:
+   boat replay import test/fixtures/eth/capture_rich.pcap \
+     --trace-id replay015-ipv6-udp \
+     --ethertype ipv6 \
+     --ip-map fe80::1=fe80::100,fe80::2=fe80::200 \
+     --protocol udp
+
+5. Stream the UDP-only subset:
+   boat replay stream --trace replay015-ipv6-udp --eth-iface veth0
+
+6. Import only ICMPv6:
+   boat replay import test/fixtures/eth/capture_rich.pcap \
+     --trace-id replay015-ipv6-icmp \
+     --ethertype ipv6 \
+     --ip-map fe80::1=fe80::100,fe80::2=fe80::200 \
+     --protocol icmpv6
+
+7. Stream the ICMPv6-only subset:
+   boat replay stream --trace replay015-ipv6-icmp --eth-iface veth0
+
+8. Stop the capture in Terminal B with `Ctrl-C`, then inspect the saved log:
+   `cat /tmp/tc_replay_015_ipv6.txt`
+
+9. Stop any replay still marked active (harmless when it already completed):
+   `boat replay stop --replay-id trace:replay015-ipv6 || true`
+   `boat replay stop --replay-id trace:replay015-ipv6-udp || true`
+   `boat replay stop --replay-id trace:replay015-ipv6-icmp || true`
 
 **Expected:**
-- IPv6 packets replay with rewritten addresses and recalculated mandatory checksums
-  (UDP + ICMPv6 with pseudo-header); extension headers preserved; protocol filter
-  matched the resolved L4 protocol behind extension chains
+- Step 2: `accepted True`, `frames 3`.
+- Step 3: `Done — 3 frame(s)`; tcpdump shows exactly 3 IPv6 frames, all with the
+  rewritten addresses:
+  - `fe80::100.50000 > fe80::200.50001`, tcpdump prints `[udp sum ok]`
+  - `fe80::100 > fe80::200`, `ICMP6, echo request, id 2, seq 1`, tcpdump prints
+    `[icmp6 sum ok]`
+  - `fe80::100 > fe80::200`, `next-header HBH (0)` preserved, then
+    `50002 > 50003`, tcpdump prints `[udp sum ok]`
+- Step 4: `accepted True`, `frames 2` ICMPv6 is filtered out
+- Step 5: `Done — 2 frame(s)`; tcpdump shows no ICMPv6.
+- Step 6: `accepted True`, `frames 1`.
+- Step 7: `Done — 1 frame(s)`; tcpdump shows only the ICMPv6 echo request.
+- No frame has a bad UDP or ICMPv6 checksum (no `bad udp cksum` /
+  `bad icmp6 cksum`), and the Hop-by-Hop header is still present.
 
 ---
 

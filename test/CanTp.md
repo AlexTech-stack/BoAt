@@ -4,21 +4,47 @@ System-level tests for the CAN Transport Protocol plugin (ISO 15765-2): session
 configuration, segmentation, flow control, timeouts, addressing modes, CAN FD,
 padding, error/event reporting, and always-on behavior.
 
-Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan0` and
-`BOAT_NODE_PLUGINS=<path>/can_tp.so?{"iface":"vcan0"}`. `--nsdu-id` must be
+Common precondition: gateway running with `BOAT_CAN_INTERFACES=vcan2` and
+`BOAT_NODE_PLUGINS=<path>/can_tp.so?{"iface":"vcan2"}`. `--nsdu-id` must be
 numeric (hex or decimal) -- the CLI parses it via `int(x, 0)`, so a
 non-numeric identifier like the literal string `diag` is rejected, not
 accepted as an opaque label.
 
 Several cases below need two independently-addressable connections talking to
-each other (a "tester" and an "ECU") to observe real protocol behavior rather
-than injecting raw frames by hand. Two ways to get that:
-- Two CanTp instances in one gateway, one per interface: `BOAT_NODE_PLUGINS=
-  <path>/can_tp.so?{"iface":"vcan0"},<path>/can_tp.so?{"iface":"vcan1"}`
-  (or two real interfaces on one physical bus, e.g. `can0`/`can1` on a
-  dual-channel PCAN adapter) -- `--iface` picks which instance a command
-  targets.
-- A single instance plus `cansend`/`candump` to play the other side by hand.
+each other (a "tester(1)" and an "ECU(2)") to observe real protocol behavior rather
+than injecting raw frames by hand.
+There are different way to get that:
+1. One gateway with two plugins in virtual environment vcan2 and vcan3 (Recommended)
+
+1.1 Prepare environment:
+Create and start virtual cans:
+	- sudo modprobe vcan
+	- sudo ip link add dev vcan2 type vcan
+	- sudo ip link add dev vcan3 type vcan
+	- sudo ip link set up vcan2
+	- sudo ip link set up vcan3
+Use can-gw kernel to connect the created vcans
+	- sudo modprobe can-gw
+	- sudo cangw -A -s vcan2 -d vcan3 -e
+	- sudo cangw -A -s vcan3 -d vcan2 -e
+
+1.2 Start gateway:
+One instance with two can-tp plugin instances with different interfaces:
+	- `BOAT_NODE_PLUGINS='build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan2"}','build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan3"}' BOAT_CAN_INTERFACES=vcan2,vcan3 ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+
+1.3 Remove environment:
+Remove cangw rules and unload the module
+	- sudo cangw -F
+	- sudo rmmod can-gw
+Remove interfaces:
+	- sudo ip link set down vcan2
+	- sudo ip link set down vcan3
+	- sudo ip link delete vcan2
+	- sudo ip link delete vcan3
+
+2. Same as 1. but with two real interfaces and connect them physically on a bus.
+3. Run one gateway with one plugin and use canutils or a python script to simulate communication partner
+4. Run two instances of the gateway with one can-tp plugin each. Address the different gateway via --host flag (not tested at this point)
 
 ---
 
@@ -27,14 +53,16 @@ than injecting raw frames by hand. Two ways to get that:
 **TestSets:** [CanTp], [CLI]
 
 **Preconditions:**
-- Common preconditions of this TestSet (see top of file)
+- running gateway with cantp plugin:
+Recommended:
+BOAT_NODE_PLUGINS='build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan2"}','build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan3"}' BOAT_CAN_INTERFACES=vcan2,vcan3 ./build/debug/src/gateway/grpc_gateway/boat_gateway
 
 **TestSteps:**
-1. `boat can-tp configure --nsdu-id 0x7E0 --source-addr 0x7E0 --target-addr 0x7E8`
+1. `boat can-tp configure --nsdu-id 0x1 --source-addr 0x101 --target-addr 0x102 --iface vcan2` 
 
 **Expected:**
 - Configuration is accepted; subsequent `send`/`remove`/`subscribe` calls with
-  `--nsdu-id 0x7E0` use these addresses without needing them again
+  `--nsdu-id 0x1` use these addresses without needing them again
 
 ---
 
@@ -43,14 +71,14 @@ than injecting raw frames by hand. Two ways to get that:
 **TestSets:** [CanTp], [CAN]
 
 **Preconditions:**
-- Session configured (TC_CanTp_001); `candump vcan0` running
+- Session configured (TC_CanTp_001); `candump vcan2` running
 
 **TestSteps:**
-1. `boat can-tp send --nsdu-id 0x7E0 --data 0102030405` (≤ 7 bytes, no
+1. `boat can-tp send --nsdu-id 0x1 --data 0102030405 --iface vcan2` (≤ 7 bytes, no
    addresses on `send` -- they come from `configure`)
 
 **Expected:**
-- Exactly one CAN frame with ID 0x7E0: a Single Frame (PCI 0x05) carrying the
+- Exactly one CAN frame with ID 0x101: a Single Frame (PCI 0x05) carrying the
   payload, padded to the connection's `can_dlc` with the configured pad byte
   (default `0xCC`)
 
@@ -65,7 +93,8 @@ than injecting raw frames by hand. Two ways to get that:
   `candump` running on the bus
 
 **TestSteps:**
-1. Send a payload larger than one frame (e.g. 20 bytes) via `boat can-tp send`
+1. Send a payload larger than one frame (e.g. 20 bytes) via e.g.:
+  `boat can-tp send --nsdu-id 1 --data 0102030405060708090A12344848845315168468161354354511544477487484840011235551 --iface vcan2`
 
 **Expected:**
 - A First Frame (PCI `0x1x`) with the total length, followed -- after the
@@ -80,16 +109,17 @@ than injecting raw frames by hand. Two ways to get that:
 **TestSets:** [CanTp], [Plugins]
 
 **Preconditions:**
-- NO simulation running (node manager only)
+- Session configured (TC_CanTp_001)
 
 **TestSteps:**
-1. Inject a Single Frame diagnostic request onto `vcan0` addressed to the
-   configured target (e.g. `cansend vcan0 7E0#0102030405`)
+1. subscribe to a nsdu-id e.g. `boat can-tp subscribe --nsdu-id 1 `
+2. Inject a Single Frame onto `vcan2` addressed to the
+   configured target (e.g. `cansend vcan2 102#0102030405`)
 
 **Expected:**
 - The CanTp plugin reacts (visible via `boat can-tp subscribe` or the gateway
-  log) even though no simulation is active -- always-on node plugins are
-  ticked independently of any running simulation
+  log).
+- message is received and ISO-TP payload is displayed. "02"
 
 ---
 
@@ -114,11 +144,12 @@ than injecting raw frames by hand. Two ways to get that:
 **TestSets:** [CanTp], [Timeout]
 
 **Preconditions:**
-- Session configured as a sender with a short `--n-bs-ms` (e.g. `1500`) and a
-  `--target-addr` nobody is configured to respond on
+- Session configured as a sender with a long `--n-bs-ms` (e.g. `3000`) and a
+  `--target-addr` nobody is configured to respond on e.g.
+`boat can-tp configure --nsdu-id 0x3 --source-addr 0x103 --target-addr 0x104 --iface vcan3  --n-bs-ms 3000`
 
 **TestSteps:**
-1. `boat can-tp send --nsdu-id ... --data <21+ bytes>` (forces multi-frame)
+1. `boat can-tp send --nsdu-id 0x3 --data 1122334455667788 --iface vcan3` (forces multi-frame)
 2. Poll `boat can-tp list-sessions` for `tx_state`
 
 **Expected:**
@@ -133,10 +164,10 @@ than injecting raw frames by hand. Two ways to get that:
 **TestSets:** [CanTp], [Timeout]
 
 **Preconditions:**
-- Session configured as a receiver with a short `--n-cr-ms` (e.g. `1500`)
-
+- Session configured as a receiver with a longer `--n-cr-ms` (e.g. `3000`)
+`boat can-tp configure --nsdu-id 0x4 --source-addr 0x105 --target-addr 0x106 --iface vcan2  --n-cr-ms 3000`
 **TestSteps:**
-1. Inject a First Frame via `cansend` addressed to the configured session,
+1. Inject a First Frame via `cansend vcan2 106#1026010203040506` addressed to the configured session,
    then send no Consecutive Frames at all
 2. Poll `boat can-tp list-sessions` for `rx_state`
 
@@ -152,13 +183,20 @@ than injecting raw frames by hand. Two ways to get that:
 
 **Preconditions:**
 - Two connections configured with `--addressing-mode extended`
+`boat can-tp configure --nsdu-id 0x5 --source-addr 0x107 --target-addr 0x108 --iface vcan2  --n-cr-ms 3000 --addressing-mode extended`
+`boat can-tp configure --nsdu-id 0x6 --source-addr 0x108 --target-addr 0x107 --iface vcan3  --n-cr-ms 3000 --addressing-mode extended`
 
 **TestSteps:**
-1. Send a multi-frame payload from one to the other
+1. Start obeservation of vcan2 or vcan3 (they are connected) via `candump vcan2`
+   and in other terminal `boat can-tp subscribe`
+2. Send a multi-frame payload from one to the other
+`boat can-tp send --nsdu-id 0x5 --data 1122334466778899AABBCCDDEEFFAABBCCDDDDDD --iface vcan2`
+`boat can-tp send --nsdu-id 0x6 --data 1122334466778899AABBCCDDEEFFAABBCCDDDDDD --iface vcan3`
 
 **Expected:**
-- Every SF/FF/CF/FC carries the address byte (N_TA) as its first payload
-  byte; the receiver reassembles the payload correctly
+- Every SF/FF/CF/FC carries the address byte (N_TA) (by default low byte of the target address -> in this case 07 and 08) as its first payload
+  byte 
+- The receiver reassembles the payload correctly. Shown in `boat can-tp subscribe`
 
 ---
 
@@ -169,11 +207,15 @@ than injecting raw frames by hand. Two ways to get that:
 **Preconditions:**
 - Two connections configured with `--addressing-mode mixed`, the **same**
   `--target-addr`, and distinct `--address-byte` values
+`boat can-tp configure --nsdu-id 0x7 --source-addr 0x111 --target-addr 0x110 --iface vcan3 --addressing-mode mixed --address-byte 0xA`
+`boat can-tp configure --nsdu-id 0x8 --source-addr 0x111 --target-addr 0x110 --iface vcan3 --addressing-mode mixed --address-byte 0xB`
 
 **TestSteps:**
-1. Send different payloads to each of the two `nsdu_id`s sharing the
+1. Subscribe to both receiving connections `boat can-tp subscribe` (subscribes to all)
+2. Send different payloads to each of the two `nsdu_id`s sharing the
    `target_addr`
-2. Subscribe to both receiving connections
+   `cansend vcan3 110#0A0411223344CCCC` for nsdu-id 0x7
+   `cansend vcan3 110#0B0411223344CCCC` for nsdu-id 0x8
 
 **Expected:**
 - Each receiver gets only the payload addressed to it, disambiguated by the
@@ -187,12 +229,13 @@ than injecting raw frames by hand. Two ways to get that:
 **TestSets:** [CanTp], [Error]
 
 **Preconditions:**
-- A connection already configured with `--target-addr 0x7D0` and
+- A connection already configured with a `--target-addr` and
   `--addressing-mode normal` (no address byte)
+  e.g. `boat can-tp configure --nsdu-id 0x1 --source-addr 0x101 --target-addr 0x102 --iface vcan2`
 
 **TestSteps:**
-1. `boat can-tp configure --nsdu-id <different> --target-addr 0x7D0 ...`
-   (same `target_addr`, different `nsdu_id`)
+1. configure a second connection (different `nsdu_id`) with same target address as in precondition
+`boat can-tp configure --nsdu-id 0x3 --source-addr 0x101 --target-addr 0x102 --iface vcan2`
 
 **Expected:**
 - Rejected with `FAILED_PRECONDITION` -- sharing a `target_addr` is only
@@ -207,10 +250,13 @@ than injecting raw frames by hand. Two ways to get that:
 
 **Preconditions:**
 - A session mid-multi-frame-transfer (`tx_state` = `WAIT_FC` or `SEND_CF`)
+  session e.g.: `boat can-tp configure --nsdu-id 0x3 --source-addr 0x101 --target-addr 0x103 --iface vcan2 --n-cr-ms 5000`
 
 **TestSteps:**
-1. `boat can-tp configure --nsdu-id <same id> ...` while the transfer is
-   in flight
+1. Trigger CF from the connection 0x3 via FF: `cansend vcan2 103#1026010203040506`
+2. `boat can-tp configure --nsdu-id 0x3 --source-addr 0x101 --target-addr 0x103 --iface vcan3` while the transfer is
+   in flight (timeout was set in precondition to 5s)
+optional. status can be observed via `boat can-tp list-sessions`
 
 **Expected:**
 - Rejected with `FAILED_PRECONDITION` rather than silently discarding the
@@ -227,9 +273,14 @@ than injecting raw frames by hand. Two ways to get that:
 - Two connections configured with 29-bit `--source-addr`/`--target-addr`
   values in the conventional `0x18DA<TA><SA>`/`0x18DB<TA><SA>` ("Normal
   Fixed") form, e.g. `--source-addr 0x18DAF110 --target-addr 0x18DA10F1`
+  `boat can-tp configure --nsdu-id 0x4 --source-addr 0x18DAF110 --target-addr 0x18DA10F1 --iface vcan2`
+  `boat can-tp configure --nsdu-id 0x5 --target-addr 0x18DAF110 --source-addr 0x18DA10F1 --iface vcan3`
+
 
 **TestSteps:**
 1. Send a payload from one to the other
+  `boat can-tp send --nsdu-id 0x4 --data 112AAAAAAAAAAAAAAAAAAAAAA23344 --iface vcan2`
+  `boat can-tp send --nsdu-id 0x5 --data 11223344 --iface vcan3`
 
 **Expected:**
 - The frame goes out with a 29-bit (extended-format) CAN ID; the peer
@@ -242,16 +293,33 @@ than injecting raw frames by hand. Two ways to get that:
 **TestSets:** [CanTp], [CAN]
 
 **Preconditions:**
-- Bus/interfaces configured for CAN FD with a distinct data-phase bit rate
-  (e.g. `ip link set can0 type can bitrate 500000 dbitrate 2000000 fd on`)
+- Bus/interfaces configured for (virtual) CAN FD and added to gateway and plugins 
+  e.g.
+ `sudo ip link add dev vcanfd0 type vcan`
+ `sudo ip link add dev vcanfd1 type vcan`
+ `sudo ip link set dev vcanfd0 mtu 72`
+ `sudo ip link set dev vcanfd1 mtu 72`
+ `sudo ip link set dev vcanfd0 up`
+ `sudo ip link set dev vcanfd1 up`
+ `sudo cangw -A -X -s vcanfd0 -d vcanfd1 -e`
+ `sudo cangw -A -X -s vcanfd1 -d vcanfd0 -e`
+ `BOAT_NODE_PLUGINS='build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcanfd0"}','build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcanfd1"}'  BOAT_CAN_INTERFACES=vcanfd0,vcanfd1  ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 - Connection configured with `--dlc 64 --brs`
+- Connection without `--brs`
+ `boat can-tp configure --nsdu-id 0xA --source-addr 0xA01 --target-addr 0xA02 --iface vcanfd0 --dlc 64 --brs`
+ `boat can-tp configure --nsdu-id 0xB --source-addr 0xA02 --target-addr 0xA01 --iface vcanfd1 --dlc 64`
 
 **TestSteps:**
-1. Send a payload; capture with `candump -x` (shows the BRS flag)
+1. capture with `candump -x vcanfd0` (shows the BRS flag)
+2. send message from 0xA e.g.
+ `boat can-tp send --nsdu-id 0xA --data 11223344 --iface vcanfd0`
+3. send message from 0xB e.g
+ `boat can-tp send --nsdu-id 0xB --data 11223344 --iface vcanfd1` 
 
 **Expected:**
-- Frames go out with the BRS flag set; an otherwise-identical connection
-  without `--brs` sends the same frames without it
+- Step 2: Frames go out with the BRS flag set
+- Step 3: Frames go out with the BRS flag not set
+- optional: Messages are filled up to 64Byte with padding bytes (default CC)
 
 ---
 
@@ -260,11 +328,13 @@ than injecting raw frames by hand. Two ways to get that:
 **TestSets:** [CanTp], [CAN]
 
 **Preconditions:**
-- Connection configured with a custom `--pad-byte` (hex or decimal, e.g.
-  `--pad-byte 0xAB`)
+- Connection configured with a custom `--pad-byte` (hex or decimal) e.g.
+  `boat can-tp configure --nsdu-id 0xA --source-addr 0xA01 --target-addr 0xA02 --iface vcanfd0 --dlc 64 --brs --pad-byte 0xAB`
 
 **TestSteps:**
-1. Send a short payload (triggers padding); capture with `candump`
+1. Start capture with `candump -x vcanfd0`
+2. Send a short payload (triggers padding) e.g:
+  `boat can-tp send --nsdu-id 0xA --data 11223344 --iface vcanfd0`
 
 **Expected:**
 - Unused trailing bytes are filled with the configured pad byte, not the
@@ -301,18 +371,21 @@ than injecting raw frames by hand. Two ways to get that:
 **TestSets:** [CanTp], [Error]
 
 **Preconditions:**
-- Gateway with `can_tp.so?{"iface":"vcan0"}`; `candump -L vcan0` running
-- `boat can-tp configure --nsdu-id 0x10 --source-addr 0x7E0 --target-addr 0x7E8 --n-bs-ms 300`
+- Gateway with running e.g.
+  `BOAT_NODE_PLUGINS='build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan2"}','build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan3"}'  BOAT_CAN_INTERFACES=vcan2,vcan3  ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+- `boat can-tp configure --nsdu-id 0x1 --source-addr 0x101 --target-addr 0x102 --iface vcan2`
+- `boat can-tp configure --nsdu-id 0x2 --source-addr 0x102 --target-addr 0x101 --iface vcan3`
 
 **TestSteps:**
-1. `boat can-tp send --nsdu-id 0x10 --data $(python3 -c "print('AB'*4096)"); echo rc=$?`
-2. `boat can-tp send --nsdu-id 0x10 --data $(python3 -c "print('AB'*4095)"); echo rc=$?`
+1. `boat can-tp send --nsdu-id 0x1 --data $(python3 -c "print('AB'*4096)") --iface vcan2; echo rc=$?`
+2. `boat can-tp send --nsdu-id 0x1 --data $(python3 -c "print('AB'*4095)") --iface vcan2; echo rc=$?`
 
 **Expected:**
 - Step 1: `RPC error [INVALID_ARGUMENT]: payload exceeds the 4095-byte ISO 15765-2 FF_DL limit;
   the 32-bit length escape is not implemented`, `rc=1`, nothing on the bus (#71)
-- Step 2: `multi-frame initiated`, `rc=0`; `candump` shows a First Frame `7E0#1FFF...`
-  (FF_DL = 0xFFF); with no peer it ends in an N_Bs timeout
+- Step 2: `multi-frame initiated`, `rc=0`; `candump` shows a First Frame `101#1FFFABABAB...`
+  (FF_DL = 0xFFF) goes up to 101#29ABCCCCCCCCCCCC 
+- optional Step 2: with no peer it ends in an N_Bs timeout
 
 ---
 
@@ -321,19 +394,21 @@ than injecting raw frames by hand. Two ways to get that:
 **TestSets:** [CanTp], [Error], [Timeout]
 
 **Preconditions:**
-- As TC_CanTp_016 (session 0x10, N_Bs 300 ms)
+- running config with long --n-bs-ms value to have time to inject e.g. 10s
+ `boat can-tp configure --nsdu-id 0x3 --source-addr 0x104 --target-addr 0x105 --iface vcan2 --n-bs-ms 10000`
 - `PYTHONUNBUFFERED=1 boat can-tp subscribe-errors` running in a second terminal
   (unbuffered, or redirected output is lost when the subscriber is stopped)
 
 **TestSteps:**
-1. Send a 20-byte payload (`--data $(python3 -c "print('11'*20)")`), then immediately
-   `cansend vcan0 7E8#33000000` (Flow Status 3 is invalid)
-2. Send again, then `cansend vcan0 7E8#30` (FC missing its BS/STmin bytes)
-3. Send again, then six times `cansend vcan0 7E8#31000000` (FC Wait) in quick succession
+1. Send a message with multi frame payload (`boat can-tp send --nsdu-id 0x3 --data $(python3 -c "print('AB'*4095)") --iface vcan2`), then immediately
+   `cansend vcan3 105#33000000` (Flow Status 3 is invalid)
+2. Send again, then `cansend vcan3 105#30` (FC missing its BS/STmin bytes)
+3. Send again, then six times `cansend vcan3 105#31000000` (FC Wait) in quick succession
 
 **Expected:**
 - Step 1: error `INVALID_FS` -- `peer sent invalid Flow Status 3`
-- Step 2: the short FC is ignored; ~300 ms later `TIMEOUT_BS` -- `N_Bs expired after 300ms
+- Step 2: the short FC is ignored; ~10000 ms later `TIMEOUT_BS` -- `N_Bs expired after 10000ms
   waiting for Flow Control`
 - Step 3: `WFT_OVRN` -- `N_WFTmax exceeded (4 consecutive FC(Wait) frames)`
-- Each error carries `nsdu_id 0x10` and `iface vcan0`; the gateway stays up (#72, #73)
+- Each error carries `nsdu_id 0x3` and `iface vcan2`
+- the gateway stays up
