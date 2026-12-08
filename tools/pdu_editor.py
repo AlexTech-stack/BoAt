@@ -12,6 +12,7 @@ on a trusted network; this tool is unauthenticated and edits PDU databases.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import sys
@@ -64,15 +65,24 @@ app = FastAPI()
 
 # ── Schema validation ─────────────────────────────────────────────────────────
 
+_MAX_PROBLEMS = 20
+
+
+def _limited(problems: list[str]) -> list[str]:
+    if len(problems) <= _MAX_PROBLEMS:
+        return problems
+    return [*problems[:_MAX_PROBLEMS], f"... and {len(problems) - _MAX_PROBLEMS} more"]
+
+
 def _validate_db(db: dict) -> list[str]:
     """Validate db dict against schema, return list of error strings."""
     if _schema is None:
         return ["Schema file not found"]
     errors: list[str] = []
     try:
-        jsonschema.validate(db, _schema)
-    except jsonschema.ValidationError as e:
-        errors.append(f"{e.message} (path: {' → '.join(str(p) for p in e.absolute_path)})")
+        validator = jsonschema.validators.validator_for(_schema)(_schema)
+        for e in sorted(validator.iter_errors(db), key=lambda e: [str(p) for p in e.absolute_path]):
+            errors.append(f"{e.message} (path: {' → '.join(str(p) for p in e.absolute_path)})")
     except Exception as e:
         errors.append(str(e))
 
@@ -102,9 +112,98 @@ def _validate_db(db: dict) -> list[str]:
         if sr["DstDbId"] not in seen_ids:
             errors.append(f"signal_route DstDbId {sr['DstDbId']} not found in messages")
 
-    return errors
+    return _limited(errors)
+
+
+def _signal_bits(sig: dict) -> set[int]:
+    """Bit numbers (byte * 8 + bit) the signal occupies, as boat.message packs it."""
+    start, length = sig["StartPos"], sig["Length"]
+    if sig["ByteOrder"] == 0:
+        return set(range(start, start + length))
+    bits = set()
+    for _ in range(length):
+        bits.add(start)
+        start = start + 15 if start % 8 == 0 else start - 1
+    return bits
+
+
+def _layout_warnings(db: dict) -> list[str]:
+    """Signals that do not fit into their message or share bits with another one.
+
+    Signals of different mux groups may share bits; the schema says so.
+    """
+    warnings: list[str] = []
+    for msg in db.get("messages", []):
+        name, seen = msg.get("MessageName"), []
+        for sig in msg.get("signals", []):
+            try:
+                bits = _signal_bits(sig)
+                if "Length" in msg and max(bits, default=0) >= msg["Length"] * 8:
+                    warnings.append(f"{name}: signal '{sig['SignalName']}' does not fit into "
+                                    f"{msg['Length']} bytes")
+                mux = sig.get("MuxValue")
+                for other, other_mux, other_bits in seen:
+                    if bits & other_bits and (mux is None or other_mux is None or mux == other_mux):
+                        warnings.append(f"{name}: signals '{other}' and '{sig['SignalName']}' overlap")
+                seen.append((sig["SignalName"], mux, bits))
+            except (KeyError, TypeError):
+                continue  # schema violation, reported by _validate_db()
+    return _limited(warnings)
+
+
+def _repair_byte_order(sig: dict) -> bool:
+    """Turn a ByteOrder saved as text into a number (#130); True if it was text.
+
+    Older versions of this editor wrote "0"/"1". Packers compare with the
+    number 0, so "0" (Intel) was packed as Motorola.
+    """
+    if sig.get("ByteOrder") not in ("0", "1"):
+        return False
+    sig["ByteOrder"] = int(sig["ByteOrder"])
+    return True
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
+
+_CAN_FIELDS: dict[str, Any] = {"Identifier": 0, "FrameType": 0, "Length": 8, "BRS": False}
+
+# Fields that only exist for some bus types, with their default values.
+_BUS_TYPE_FIELDS: dict[str, dict[str, Any]] = {
+    "CAN": _CAN_FIELDS,
+    "CANFD": _CAN_FIELDS,
+    "ETH": {
+        "EtherType": 2048, "VlanId": 0, "SrcMAC": "", "DstMAC": "", "SrcIP": "", "DstIP": "",
+        "SrcPort": 0, "DstPort": 0, "TTL": 64, "IpduMEntries": [],
+    },
+    "ETH_PDU": {"PduId": 0, "ContainerDbId": None, "Length": 8},
+}
+
+def _change_bus_type(msg: dict, bus_type: str) -> None:
+    """Remove the fields of the old bus type and add those of the new one."""
+    if bus_type not in _BUS_TYPE_FIELDS:
+        raise HTTPException(400, f"Unknown BusType '{bus_type}'")
+    wanted = _BUS_TYPE_FIELDS[bus_type]
+    for name in {f for fields in _BUS_TYPE_FIELDS.values() for f in fields} - set(wanted):
+        msg.pop(name, None)
+    for name, default in wanted.items():
+        msg.setdefault(name, copy.deepcopy(default))
+    msg["BusType"] = bus_type
+
+def _change_db_id(db: dict, msg: dict, new_id: int) -> None:
+    """Give a message a new DbId and update everything that refers to it."""
+    if any(m.get("DbId") == new_id for m in db["messages"]):
+        raise HTTPException(409, f"DbId {new_id} is already used")
+    old_id, msg["DbId"] = msg["DbId"], new_id
+    for route in db.get("signal_routes", []):
+        for key in ("SrcDbId", "DstDbId"):
+            if route.get(key) == old_id:
+                route[key] = new_id
+    for other in db["messages"]:
+        for key in ("SourceDbId", "ContainerDbId"):
+            if other.get(key) == old_id:
+                other[key] = new_id
+        for key in ("TargetDbIds", "IpduMEntries"):
+            if other.get(key):
+                other[key] = [new_id if i == old_id else i for i in other[key]]
 
 def _default_msg(bus_type: str = "CAN", db_id: int = 1) -> dict:
     base: dict[str, Any] = {
@@ -125,34 +224,9 @@ def _default_msg(bus_type: str = "CAN", db_id: int = 1) -> dict:
         "signalcount": 0,
         "signals": [],
     }
-    if bus_type in ("CAN", "CANFD"):
-        base.update({
-            "Identifier": 0,
-            "FrameType": 0,
-            "Length": 8,
-            "BRS": bus_type == "CANFD",
-        })
-    elif bus_type == "ETH":
-        base.update({
-            "EtherType": 2048,
-            "VlanId": 0,
-            "SrcMAC": "",
-            "DstMAC": "",
-            "SrcIP": "",
-            "DstIP": "",
-            "SrcPort": 0,
-            "DstPort": 0,
-            "TTL": 64,
-            "IpduMEntries": [],
-            "signalcount": 0,
-            "signals": [],
-        })
-    elif bus_type == "ETH_PDU":
-        base.update({
-            "PduId": 0,
-            "ContainerDbId": None,
-            "Length": 8,
-        })
+    base.update(copy.deepcopy(_BUS_TYPE_FIELDS[bus_type]))
+    if bus_type == "CANFD":
+        base["BRS"] = True
     return base
 
 def _next_db_id(db: dict) -> int:
@@ -188,10 +262,12 @@ def api_db_load(path: str = Query(...)):
         data = json.loads(fp.read_text())
     except Exception as e:
         raise HTTPException(400, f"Invalid JSON: {e}")
+    repaired = sum(_repair_byte_order(sig)
+                   for msg in data.get("messages", []) for sig in msg.get("signals", []))
     with _db_lock:
         _current_db = data
         _current_path = str(fp)
-    return _current_db
+    return {"db": _current_db, "repaired": repaired}
 
 @app.post("/api/db/save")
 def api_db_save(body: dict):
@@ -219,7 +295,8 @@ def api_db_save(body: dict):
 def api_db_validate():
     with _db_lock:
         errors = _validate_db(_current_db)
-    return {"valid": len(errors) == 0, "errors": errors}
+        warnings = _layout_warnings(_current_db)
+    return {"valid": len(errors) == 0, "errors": errors, "warnings": warnings}
 
 @app.get("/api/db/current")
 def api_db_current():
@@ -253,11 +330,20 @@ def api_message_get(db_id: int):
 
 @app.put("/api/messages/{db_id}")
 def api_message_update(db_id: int, body: dict):
+    """Change the fields given in `body`; everything else stays as it is."""
     with _db_lock:
-        for i, msg in enumerate(_current_db.get("messages", [])):
+        for msg in _current_db.get("messages", []):
             if msg.get("DbId") == db_id:
-                _current_db["messages"][i] = body
-                return {"status": "ok"}
+                changes = dict(body)
+                new_id = changes.pop("DbId", db_id)
+                if new_id != db_id:
+                    _change_db_id(_current_db, msg, new_id)
+                bus_type = changes.pop("BusType", msg.get("BusType"))
+                if bus_type != msg.get("BusType"):
+                    _change_bus_type(msg, bus_type)
+                msg.update(changes)
+                msg["signalcount"] = len(msg.get("signals", []))
+                return msg
     raise HTTPException(404, f"Message DbId {db_id} not found")
 
 @app.delete("/api/messages/{db_id}")
@@ -303,13 +389,15 @@ def api_signal_create(db_id: int, body: dict):
 
 @app.put("/api/messages/{db_id}/signals/{sig_id}")
 def api_signal_update(db_id: int, sig_id: int, body: dict):
+    """Change the fields given in `body`; everything else stays as it is."""
     with _db_lock:
         for msg in _current_db.get("messages", []):
             if msg.get("DbId") == db_id:
-                for si, sig in enumerate(msg.get("signals", [])):
+                for sig in msg.get("signals", []):
                     if sig.get("id") == sig_id:
-                        msg["signals"][si] = body
-                        return {"status": "ok"}
+                        sig.update(body)
+                        _repair_byte_order(sig)
+                        return sig
     raise HTTPException(404, f"Signal DbId={db_id} id={sig_id} not found")
 
 @app.delete("/api/messages/{db_id}/signals/{sig_id}")
@@ -462,6 +550,9 @@ tr.selected td { background:rgba(88,166,255,0.1); }
 .toast.info { background:var(--blue); color:#fff; }
 .toast.error { background:var(--red); color:#fff; }
 .toast.success { background:var(--green); color:#fff; }
+#problems { display:none; max-width:960px; margin:0 auto 12px; padding:8px 12px; background:var(--panel); border:1px solid var(--red); border-radius:4px; font-size:12px; }
+#problems button { float:right; background:none; border:none; color:var(--muted); cursor:pointer; font-size:14px; }
+#problems li { margin-left:18px; font-family:var(--mono); font-size:11px; overflow-wrap:anywhere; }
 @keyframes fadeIn { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
 ::-webkit-scrollbar { width:4px; }
 ::-webkit-scrollbar-track { background:transparent; }
@@ -507,6 +598,7 @@ tr.selected td { background:rgba(88,166,255,0.1); }
   </div>
 
   <div class="main" id="editor-main">
+    <div id="problems"></div>
     <div class="empty-state" id="empty-state">
       <h2>No database loaded</h2>
       <p>Create a new database or open an existing one.</p>
@@ -691,7 +783,12 @@ async function api(method, url, body) {
   const opts = {method, headers:{"Accept":"application/json"}};
   if (body !== undefined) {opts.headers["Content-Type"]="application/json"; opts.body=JSON.stringify(body);}
   const r = await fetch(url, opts);
-  if (!r.ok) throw new Error(await r.text());
+  if (!r.ok) {
+    const text = await r.text();
+    let detail;
+    try { detail = JSON.parse(text).detail; } catch(e) {}
+    throw new Error(typeof detail === "string" ? detail : text);
+  }
   return r.json();
 }
 
@@ -730,12 +827,15 @@ async function loadFile() {
 
 async function _loadPath(path) {
   try {
-    db = await api("GET","/api/db/load?path=" + encodeURIComponent(path));
-    currentPath = path; dirty = false; selectedMsgId = null;
+    const r = await api("GET","/api/db/load?path=" + encodeURIComponent(path));
+    db = r.db;
+    currentPath = path; dirty = r.repaired > 0; selectedMsgId = null;
+    showProblems("", []);
     renderMsgList();
     if (db.messages && db.messages.length) selectMessage(db.messages[0].DbId);
     else showEmptyState();
     toast("Loaded " + path.split("/").pop(),"success");
+    if (r.repaired) toast(`Repaired the byte order of ${r.repaired} signal(s) that was stored as text. Save to keep it.`,"info");
   } catch(e) { toast("Load failed: " + e.message,"error"); }
 }
 
@@ -750,31 +850,48 @@ async function refreshFileList() {
   } catch(e) {}
 }
 
+// Writes the database. If it has errors, shows them and asks first.
+async function writeDb(path) {
+  try {
+    let r = await api("POST","/api/db/save", {path});
+    if (r.status === "error") {
+      showProblems("The database has errors:", r.errors);
+      if (!confirm(`The database has errors, for example:\n\n${r.errors[0]}\n\nSave it anyway?`)) return false;
+      r = await api("POST","/api/db/save", {path, force:true});
+    } else {
+      showProblems("", []);
+    }
+    currentPath = path; dirty = false; refreshFileList();
+    return true;
+  } catch(e) { toast("Save failed: " + e.message,"error"); return false; }
+}
+
 async function saveFile() {
-  if (currentPath) {
-    const r = await api("POST","/api/db/save", {path:currentPath, force:true});
-    if (r.status === "error") { toast(r.errors.join("; "),"error"); return; }
-    dirty = false; refreshFileList();
-    toast("Saved","success");
-  } else {
-    saveAs();
-  }
+  if (!currentPath) return saveAs();
+  if (await writeDb(currentPath)) toast("Saved","success");
 }
 
 async function saveAs() {
   const name = prompt("Filename:", "pdu_db_custom.json");
   if (!name) return;
   const fullPath = (await api("GET","/api/db/list")).config_dir + "/" + name;
-  const r = await api("POST","/api/db/save", {path:fullPath, force:true});
-  if (r.status === "error") { toast(r.errors.join("; "),"error"); return; }
-  currentPath = fullPath; dirty = false; refreshFileList();
-  toast("Saved as " + name,"success");
+  if (await writeDb(fullPath)) toast("Saved as " + name,"success");
 }
 
 async function validateDb() {
   const r = await api("GET","/api/db/validate");
-  if (r.valid) toast("Database is valid!","success");
-  else toast(r.errors.join(" | "),"error");
+  const found = [...r.errors, ...r.warnings.map(w => "Warning: " + w)];
+  showProblems(r.valid ? "The database is valid, but check this:" : "The database is not valid:", found);
+  if (r.valid) toast("Database is valid!" + (r.warnings.length ? " See the warnings." : ""),"success");
+  else toast(`${r.errors.length} error(s), see the list`,"error");
+}
+
+// Lists validation results above the editor until closed; an empty list hides it.
+function showProblems(title, problems) {
+  const el = document.getElementById("problems");
+  el.style.display = problems.length ? "block" : "none";
+  el.innerHTML = `<button onclick="showProblems('', [])" title="Close">×</button>${esc(title)}<ul>` +
+    problems.map(p => `<li>${esc(p)}</li>`).join("") + "</ul>";
 }
 
 // ── Message list ───────────────────────────────────────────────────────────
@@ -849,6 +966,7 @@ function fillEditor(msg) {
   onBusTypeChange();
 }
 
+// Shows the fields of the selected bus type.
 function onBusTypeChange() {
   const bt = document.getElementById("f-bus-type").value;
   document.getElementById("bus-can").style.display = (bt==="CAN"||bt==="CANFD") ? "block" : "none";
@@ -859,68 +977,47 @@ function onBusTypeChange() {
 
 function markDirty() { dirty = true; }
 
-async function saveCurrentMessage() {
-  if (!selectedMsgId) return;
-  const msg = collectForm();
-  const r = await api("PUT","/api/messages/"+selectedMsgId, msg);
-  db = await api("GET","/api/db/current");
+const text = v => v;
+const integer = v => {
+  const n = Number(v);
+  if (!v.trim() || !Number.isInteger(n) || n < 0) throw new Error(`'${v}' is not a whole number`);
+  return n;
+};
+const integerOrNull = v => v.trim() ? integer(v) : null;
+
+// Form element -> [database field, conversion]
+const FIELDS = {
+  "f-id": ["DbId", integer], "f-name": ["MessageName", text], "f-bus": ["Bus", text],
+  "f-bus-type": ["BusType", text], "f-msg-type": ["MessageType", integer],
+  "f-can-id": ["Identifier", integer], "f-frame-type": ["FrameType", integer],
+  "f-length": ["Length", integer], "f-brs": ["BRS", v => v === "true"],
+  "f-ether-type": ["EtherType", integer], "f-vlan": ["VlanId", integer],
+  "f-src-mac": ["SrcMAC", text], "f-dst-mac": ["DstMAC", text],
+  "f-src-ip": ["SrcIP", text], "f-dst-ip": ["DstIP", text],
+  "f-src-port": ["SrcPort", integer], "f-dst-port": ["DstPort", integer], "f-ttl": ["TTL", integer],
+  "f-pdu-id": ["PduId", integer], "f-container-db-id": ["ContainerDbId", integerOrNull],
+  "f-eth-pdu-length": ["Length", integer],
+  "f-send-type": ["SendType", text], "f-e2e": ["isE2E", integer], "f-cycle": ["CycleTime", integer],
+  "f-cycle-fast": ["CycleTimeFast", integer], "f-repetitions": ["NrOfRepetitions", integer],
+  "f-direction": ["Direction", integer], "f-routing-type": ["RoutingType", integer],
+  "f-target-dbids": ["TargetDbIds", v => v.trim() ? v.split(",").map(integer) : null],
+  "f-source-dbid": ["SourceDbId", integerOrNull],
+};
+
+// Sends only the changed fields, so nothing else in the message can get lost.
+async function updateMessage(changes) {
+  const oldId = selectedMsgId;
+  const msg = await api("PUT","/api/messages/"+oldId, changes);
+  if (msg.DbId !== oldId) {
+    db = await api("GET","/api/db/current");  // references to the message changed as well
+    if (selectedMsgId === oldId) selectedMsgId = msg.DbId;
+  } else {
+    db.messages[db.messages.findIndex(m => m.DbId === oldId)] = msg;
+  }
   renderMsgList();
-  renderSignals(msg);
-  dirty = false;
-}
-
-function collectForm() {
-  const bt = document.getElementById("f-bus-type").value;
-  const msg = {
-    DbId: parseInt(document.getElementById("f-id").value) || 0,
-    MessageName: document.getElementById("f-name").value || "",
-    Bus: document.getElementById("f-bus").value || "",
-    BusType: bt,
-    MessageType: parseInt(document.getElementById("f-msg-type").value) || 0,
-    Direction: parseInt(document.getElementById("f-direction").value) || 0,
-    RoutingType: parseInt(document.getElementById("f-routing-type").value) || 0,
-    TargetDbIds: parseCsvIds(document.getElementById("f-target-dbids").value),
-    SourceDbId: parseInt(document.getElementById("f-source-dbid").value) || null,
-    isE2E: parseInt(document.getElementById("f-e2e").value) || 0,
-    SendType: document.getElementById("f-send-type").value || "Cyclic",
-    CycleTime: parseInt(document.getElementById("f-cycle").value) || 0,
-    CycleTimeFast: parseInt(document.getElementById("f-cycle-fast").value) || 0,
-    NrOfRepetitions: parseInt(document.getElementById("f-repetitions").value) || 0,
-    signalcount: 0,
-    signals: [],
-  };
-  if (bt === "CAN" || bt === "CANFD") {
-    msg.Identifier = parseInt(document.getElementById("f-can-id").value) || 0;
-    msg.FrameType = parseInt(document.getElementById("f-frame-type").value) || 0;
-    msg.Length = parseInt(document.getElementById("f-length").value) || 8;
-    msg.BRS = document.getElementById("f-brs").value === "true";
-  }
-  if (bt === "ETH") {
-    msg.EtherType = parseInt(document.getElementById("f-ether-type").value) || 2048;
-    msg.VlanId = parseInt(document.getElementById("f-vlan").value) || 0;
-    msg.SrcMAC = document.getElementById("f-src-mac").value || "";
-    msg.DstMAC = document.getElementById("f-dst-mac").value || "";
-    msg.SrcIP = document.getElementById("f-src-ip").value || "";
-    msg.DstIP = document.getElementById("f-dst-ip").value || "";
-    msg.SrcPort = parseInt(document.getElementById("f-src-port").value) || 0;
-    msg.DstPort = parseInt(document.getElementById("f-dst-port").value) || 0;
-    msg.TTL = parseInt(document.getElementById("f-ttl").value) || 64;
-    msg.IpduMEntries = _currentIpduEntries.length ? _currentIpduEntries : null;
-    msg.signalcount = 0;
-    msg.signals = [];
-  }
-  if (bt === "ETH_PDU") {
-    msg.PduId = parseInt(document.getElementById("f-pdu-id").value) || 0;
-    msg.ContainerDbId = parseInt(document.getElementById("f-container-db-id").value) || null;
-    msg.Length = parseInt(document.getElementById("f-eth-pdu-length").value) || 8;
-  }
-  return msg;
-}
-
-function parseCsvIds(val) {
-  if (!val || !val.trim()) return null;
-  const ids = val.split(",").map(s => parseInt(s.trim())).filter(n => !isNaN(n));
-  return ids.length ? ids : null;
+  if (selectedMsgId !== msg.DbId) return;
+  if ("BusType" in changes) fillEditor(msg);
+  if ("signals" in changes || msg.DbId !== oldId) renderSignals(msg);
 }
 
 async function newMessage() {
@@ -928,7 +1025,6 @@ async function newMessage() {
   db = await api("GET","/api/db/current");
   renderMsgList();
   selectMessage(r.DbId);
-  saveCurrentMessage();
   toast("Created message DbId " + r.DbId,"success");
 }
 
@@ -956,12 +1052,13 @@ function renderSignals(msg) {
     }
     return `<input value="${esc(String(val??''))}" onchange="updateSignalField(${msgId},${sig.id},'${field}',this.value)" onclick="event.stopPropagation()" ${attrs||""}/>`;
   }
-  function _num(sig, field, attrs) {
+  function _num(sig, field, attrs, parse) {
     const val = sig[field];
-    return `<input value="${val??''}" onchange="updateSignalField(${msgId},${sig.id},'${field}',parseFloat(this.value)||0)" onclick="event.stopPropagation()" ${attrs||""}/>`;
+    return `<input value="${val??''}" onchange="updateSignalField(${msgId},${sig.id},'${field}',${parse||'parseFloat'}(this.value)||0)" onclick="event.stopPropagation()" ${attrs||""}/>`;
   }
-  function _sel(sig, field, opts) {
-    return `<select onchange="updateSignalField(${msgId},${sig.id},'${field}',this.value)" onclick="event.stopPropagation()">${opts.map(o => `<option value="${o[0]}" ${String(sig[field])===String(o[0])?'selected':''}>${o[1]||o[0]}</option>`).join("")}</select>`;
+  // Values of a <select> are always text; `value` converts them where needed.
+  function _sel(sig, field, opts, value) {
+    return `<select onchange="updateSignalField(${msgId},${sig.id},'${field}',${value||'this.value'})" onclick="event.stopPropagation()">${opts.map(o => `<option value="${o[0]}" ${String(sig[field])===String(o[0])?'selected':''}>${o[1]||o[0]}</option>`).join("")}</select>`;
   }
 
   tb.innerHTML = msg.signals.map(s => {
@@ -974,9 +1071,9 @@ function renderSignals(msg) {
       <td><input type="checkbox" ${checked?'checked':''} onclick="event.stopPropagation()" onchange="onSigCheck(${s.id},this.checked)"/></td>
       <td>${s.id}</td>
       <td>${_inp(s,'SignalName')}</td>
-      <td>${_num(s,'Length','type="number" min="1"')}</td>
-      <td>${_num(s,'StartPos','type="number" min="0"')}</td>
-      <td>${_sel(s,'ByteOrder',[[0,'Intel'],[1,'Motorola']])}</td>
+      <td>${_num(s,'Length','type="number" min="1"','parseInt')}</td>
+      <td>${_num(s,'StartPos','type="number" min="0"','parseInt')}</td>
+      <td>${_sel(s,'ByteOrder',[[0,'Intel'],[1,'Motorola']],'parseInt(this.value)')}</td>
       <td>${_sel(s,'ValueType',[['Unsigned'],['Signed'],['Float'],['Bool']])}</td>
       <td>${_num(s,'Factor','type="number" step="any"')}</td>
       <td>${_num(s,'Offset','type="number" step="any"')}</td>
@@ -1065,7 +1162,7 @@ async function addPduEntry() {
     _currentIpduEntries.push(dbid);
     renderPduEntries();
     updatePduDropdown();
-    await saveCurrentMessage();
+    await updateMessage({IpduMEntries: _currentIpduEntries});
     toast("Added PDU DbId " + dbid,"success");
   }
 }
@@ -1074,18 +1171,17 @@ async function removePduEntry(dbid) {
   _currentIpduEntries = _currentIpduEntries.filter(id => id !== dbid);
   renderPduEntries();
   updatePduDropdown();
-  await saveCurrentMessage();
+  await updateMessage({IpduMEntries: _currentIpduEntries});
   toast("Removed PDU DbId " + dbid,"info");
 }
 
 async function updateSignalField(dbId, sigId, field, value) {
-  const msg = db.messages.find(m => m.DbId === dbId);
-  if (!msg) return;
-  const sig = msg.signals.find(s => s.id === sigId);
-  if (!sig) return;
-  sig[field] = value;
-  await api("PUT","/api/messages/"+dbId, msg);
-  db = await api("GET","/api/db/current");
+  try {
+    const sig = await api("PUT",`/api/messages/${dbId}/signals/${sigId}`, {[field]: value});
+    const msg = db.messages.find(m => m.DbId === dbId);
+    msg.signals[msg.signals.findIndex(s => s.id === sigId)] = sig;
+    markDirty();
+  } catch(e) { toast("Change failed: " + e.message,"error"); }
 }
 
 function parseEnum(val) {
@@ -1094,51 +1190,24 @@ function parseEnum(val) {
 }
 
 async function addSignal() {
-  if (!selectedMsgId) return;
   const msg = db.messages.find(m => m.DbId === selectedMsgId);
   if (!msg) return;
-  const existingIds = (msg.signals||[]).map(s => s.id);
-  const nextId = existingIds.length ? Math.max(...existingIds) + 1 : 1;
   const startPos = (msg.signals||[]).reduce((max, s) => Math.max(max, s.StartPos + s.Length), 0);
-  const sig = {
-    id: nextId,
-    SignalName: "Signal_" + nextId,
-    Length: 1,
-    StartPos: startPos,
-    ByteOrder: 0,
-    ValueType: "Unsigned",
-    SigSendType: false,
-    Repetitions: 0,
-    InitValue: 0,
-    Factor: 1.0,
-    Offset: 0.0,
-    Min: 0.0,
-    Max: 1.0,
-    Unit: "",
-    EnumValues: null,
-    IsMuxor: false,
-    MuxValue: null,
-    Comment: "",
-  };
-  msg.signals.push(sig);
+  const sig = await api("POST",`/api/messages/${msg.DbId}/signals`, {start_pos: startPos});
+  (msg.signals = msg.signals || []).push(sig);
   msg.signalcount = msg.signals.length;
-  await api("PUT","/api/messages/"+selectedMsgId, msg);
-  db = await api("GET","/api/db/current");
-  renderSignals(db.messages.find(m => m.DbId === selectedMsgId));
+  markDirty();
+  renderSignals(msg);
 }
 
 async function deleteSelectedSignal() {
-  if (!selectedMsgId || _checkedSigs.size === 0) return;
+  const msg = db.messages.find(m => m.DbId === selectedMsgId);
+  if (!msg || _checkedSigs.size === 0) return;
   const ids = [..._checkedSigs];
   if (!confirm(`Delete ${ids.length} selected signal(s)?`)) return;
-  const msg = db.messages.find(m => m.DbId === selectedMsgId);
-  if (!msg) return;
-  msg.signals = msg.signals.filter(s => !ids.includes(s.id));
-  msg.signalcount = msg.signals.length;
   _checkedSigs.clear();
-  await api("PUT","/api/messages/"+selectedMsgId, msg);
-  db = await api("GET","/api/db/current");
-  renderSignals(msg);
+  await updateMessage({signals: msg.signals.filter(s => !ids.includes(s.id))});
+  markDirty();
   updateDeleteSigBtn();
 }
 
@@ -1199,17 +1268,20 @@ function switchTab(name) {
 }
 
 // ── Auto-save on blur ──────────────────────────────────────────────────────
-document.addEventListener("change", function(e) {
-  if (!selectedMsgId) return;
-  if (e.target.closest("#editor-pane") && !e.target.closest("#signal-table") && !e.target.closest("#route-table")) {
-    const msg = collectForm();
-    const idx = db.messages.findIndex(m => m.DbId === selectedMsgId);
-    if (idx >= 0) {
-      db.messages[idx] = msg;
-      api("PUT","/api/messages/"+selectedMsgId, msg).then(() => {
-        db = db; renderMsgList();
-      });
+document.addEventListener("change", async function(e) {
+  const field = FIELDS[e.target.id];
+  const msg = (db.messages||[]).find(m => m.DbId === selectedMsgId);
+  if (!field || !msg) return;
+  try {
+    const changes = {[field[0]]: field[1](e.target.value)};
+    if (changes.BusType === "ETH" && msg.signals && msg.signals.length) {
+      if (!confirm(`An ETH container has no signals. Delete the ${msg.signals.length} signal(s) of ${msg.MessageName}?`)) { fillEditor(msg); return; }
+      changes.signals = [];
     }
+    await updateMessage(changes);
+  } catch(err) {
+    toast(`${field[0]} not changed: ${err.message}`,"error");
+    if (selectedMsgId === msg.DbId) fillEditor(msg);
   }
 });
 

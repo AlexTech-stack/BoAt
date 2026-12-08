@@ -57,14 +57,19 @@ running (`./start_tools.sh`, from the repository root).
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. In the PDU Editor (8087), create a new database, add a message (CAN ID, length)
-   with two signals (one Intel, one Motorola, with factor/offset)
-2. Validate; save to JSON
-3. Reopen the saved file in the editor
+1. In the PDU Editor (8087), create a new database and add a message (CAN ID 291, length 8)
+2. Add two signals: an Intel one (16 bits, start 0, factor 0.5) and a Motorola one (16 bits,
+   start 23, offset -40)
+3. Change `Bus` on the General tab and `CycleTime` on the Timing tab, then look at the Signals tab
+4. Validate, then "Save As" `systemtest_pdu_db_new.json`
+5. Load the saved file again
+6. `boat db show --db boat-platform/config/systemtest_pdu_db_new.json --msg Message_1`
 
 **Expected:**
-- Validation passes against `pdu_db.schema.json`; the file round-trips losslessly;
-  `boat db show` can render it
+- Step 3: both signals are still there with all their values (#129)
+- Step 4: "Database is valid!", and it is saved without a question (#130)
+- Step 5: all values are as entered
+- Step 6: the message and both signals are shown, one as Intel and one as Motorola
 
 ---
 
@@ -76,12 +81,16 @@ running (`./start_tools.sh`, from the repository root).
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. Create a message with an out-of-schema value (e.g. signal length 0 or overlapping
-   bit ranges if checked); validate
+1. Create a database with a message and three signals: one with 0 bits, two with 8 bits that both
+   start at 0
+2. Validate
+3. Save the database as `systemtest_pdu_db_invalid.json`
 
 **Expected:**
-- Validation reports the specific violation; saving is possible only where the tool
-  permits, and the error message names the offending field
+- Step 2: the list above the editor says that the database is not valid, names the field `Length`
+  of the first signal, and warns that the other two signals overlap
+- Step 3: the editor shows the error and asks before it saves an invalid file. Cancel writes
+  nothing, OK saves it anyway
 
 ---
 

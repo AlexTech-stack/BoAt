@@ -71,8 +71,9 @@ def test_manifest_names_only_existing_cases():
 
 def test_every_working_copy_named_in_a_case_is_created():
     created = {target.name for target in make_fixtures.WORKING_COPIES.values()}
-    # Written by the tools during TC_Tools_007, 008, 012 and 017.
-    outputs = {"systemtest_analysis_pdu_db.json", "systemtest_recording.trace",
+    # Written by the tools during TC_Tools_003, 004, 007, 008, 012 and 017.
+    outputs = {"systemtest_pdu_db_new.json", "systemtest_pdu_db_invalid.json",
+               "systemtest_analysis_pdu_db.json", "systemtest_recording.trace",
                "systemtest_edited.pcapng", "systemtest_pdu_db_sample.json"}
     named = {name for body in _CASES.values() for name in re.findall(r"systemtest_\w+\.\w+", body)}
     assert named == created | outputs
