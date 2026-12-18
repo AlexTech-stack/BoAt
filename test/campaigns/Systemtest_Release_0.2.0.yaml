@@ -1,332 +1,620 @@
 campaign: Systemtest_Release_0.2.0
-date: '2026-11-25'
+date: '2026-12-08'
 product_version: 0.2.0
-operator: Alexander Guenther
+operator: Alexander Günther
 results:
   - id: TC_Gateway_001_start_with_vcan
     verdict: OK
+    notes: vcan0 registered, gRPC listening 0.0.0.0:50051, list-ifaces shows CAN/vcan/fd yes
   - id: TC_Gateway_002_start_with_multiple_interfaces
     verdict: OK
+    notes: vcan0 and vcan1 listed; frames sent successfully on both
   - id: TC_Gateway_003_driver_selection_physical_vs_virtual
     verdict: OK
+    notes: can0 = peak_usb (state up), vcan0 = vcan; frames accepted on both
   - id: TC_Gateway_004_start_with_ethernet_interface
     verdict: OK
+    notes: Registered raw Ethernet interface 'veth0'; listed as ETHERNET/veth0
   - id: TC_Gateway_005_node_plugin_loading_with_json_config
     verdict: OK
+    notes: pdu_router and can_tp loaded with scope node, loaded True; can_tp config {"iface":"vcan0"}
   - id: TC_Gateway_006_outdated_abi_plugin_rejected
     verdict: OK
-    notes: '[Gateway]   - plugin ''./build/debug/src/tests/stale_abi_plugin.so'' failed to load: Plugin ABI version mismatch (8 != 9)'
+    notes: 'Failed to load stale_abi_plugin.so: Plugin ABI version mismatch (8 != 9); gateway continued serving'
   - id: TC_Gateway_007_tick_interval_configuration
     verdict: OK
+    notes: Measured candump intervals 4.00 ms (4000 us), 2.00 ms (2 ms), 4.00 ms (both set, _US wins)
   - id: TC_Gateway_008_graceful_shutdown
     verdict: OK
+    notes: No-client exit 0 in 0.05 s; with two streaming clients exit 0 in 2.07 s; 0x456 stopped and restarted at 1 s; clients reconnected and 0x7E8 answered
   - id: TC_Gateway_009_missing_interface_error
     verdict: OK
+    notes: Logged Failed to open CAN interface 'vcan99' and config warning; gateway stayed up
   - id: TC_Gateway_010_configurable_grpc_port
     verdict: OK
+    notes: Instances bound 50051 and 50052 independently and both reachable
   - id: TC_Gateway_011_refuses_duplicate_port_binding
     verdict: OK
+    notes: Second instance rc=1 naming port 50051 and suggesting BOAT_GRPC_PORT; first unaffected
   - id: TC_Gateway_012_same_port_restart_after_active_connection
     verdict: OK
+    notes: TIME-WAIT connections present after kill -9; restart bound 50051 immediately
   - id: TC_Gateway_013_effective_config_dump_and_show
     verdict: OK
+    notes: eff1==eff2==eff3 byte-identical; schema/version/port/queue/can_opened/plugins/tick correct; typo and missing-interface warnings recorded
   - id: TC_Gateway_014_tls_and_mtls
     verdict: OK
-    notes: 'step 5 prints a full traceback around TlsConfigError, boat_cli/main.py constructs BoAtClient outside the top-level grpc.RpcError handler. Functionally correct, but it should print a one-line error and exit 1. '
+    notes: mTLS refused plaintext and TLS without client cert; client cert worked; missing key one-line error rc=1; only-cert refused with tls error rc=1
   - id: TC_CAN_001_send_frame_cli
     verdict: OK
+    notes: 'candump: vcan0 123 [4] AA BB CC DD'
   - id: TC_CAN_002_receive_frame_subscribe
-    verdict: NOK
-    notes: No timestamp, payload not in capital letters
+    verdict: OK
+    notes: Subscriber printed 10:37:39:256 [CAN] vcan0 0x456 dlc=4 DE AD BE EF
   - id: TC_CAN_003_send_canfd_frame
     verdict: OK
+    notes: candump showed 123 [16] with full 16-byte payload
   - id: TC_CAN_004_canfd_length_rounding
     verdict: OK
+    notes: 13-byte FD payload sent as [16] padded with 00 00 00
   - id: TC_CAN_005_extended_29bit_id
     verdict: OK
+    notes: candump showed full 1BFC829F identifier
   - id: TC_CAN_006_self_sent_loopback_flag
     verdict: OK
+    notes: 'frame_meta.log: can|vcan0|8|291 for own frames, can|vcan0|0|292 for external'
   - id: TC_CAN_007_multi_bus_isolation
     verdict: OK
+    notes: Frame on vcan0 only; vcan1 capture empty
   - id: TC_CAN_008_list_ifaces
     verdict: OK
+    notes: Both vcan0 and vcan1 listed as CAN/vcan/fd yes; JSON array matches
   - id: TC_CAN_009_pdu_db_oneshot_send
-    verdict: NOK
-    notes: https://github.com/AlexTech-stack/BoAt/issues/119
+    verdict: OK
+    notes: Motor_1 sent as 0x7B with payload AA BB CC DD; boat can --help reports No such command
   - id: TC_CAN_010_high_rate_burst
     verdict: OK
+    notes: accepted 1000/1000; 1000 frames IDs 0x100..0x10F data AABBCCDD; list-ifaces answered rc=0 during burst
   - id: TC_CAN_011_tx_failure_reported
     verdict: OK
+    notes: 'vcan0 down: UNAVAILABLE CAN transmit failed, rc=1; up: sent rc=0; can.vcan0.* metrics present'
   - id: TC_Ethernet_001_send_frame_cli
     verdict: OK
+    notes: 'tcpdump on veth1: 02:00:00:00:00:01 > 02:00:00:00:00:02, ethertype 0x88b5, data aabb padded to 60 bytes'
   - id: TC_Ethernet_002_subscribe
-    verdict: NOK
-    notes: src/dst MAC is not shown
+    verdict: OK
+    notes: Subscriber printed 10:38:09:189 [ETHERNET] veth0 02:00:00:00:00:01 -> 02:00:00:00:00:02 type=0x88B5 [4B] DE AD BE EF
   - id: TC_Ethernet_003_mixed_subscribe_can_and_eth
     verdict: OK
+    notes: Single subscriber showed both [CAN] vcan0 0x100 and [ETHERNET] veth0 frame
   - id: TC_Ethernet_004_physical_nic_requires_raw_prefix_and_cap
     verdict: OK
+    notes: 'Without cap: clear ERROR naming enp0s31f6 and exact setcap line, gateway still serving and config show uses <gateway binary>; after setcap target: Registered raw Ethernet interface ''enp0s31f6'''
   - id: TC_Ethernet_005_self_sent_flag
     verdict: OK
+    notes: 'frame_meta.log: eth|veth0|1 for own frame, eth|veth0|0 for external'
   - id: TC_Ethernet_006_tcp_send_unimplemented
-    verdict: NOT_TESTED
+    verdict: OK
+    notes: SDK raised StatusCode.UNIMPLEMENTED with 'TCP is connection-oriented; use the TCP plugin, not FrameService.SendFrame'
   - id: TC_Simulation_001_create_and_start
     verdict: OK
+    notes: sim created IDLE, start -> RUNNING; 0x321 traffic observed on vcan0
   - id: TC_Simulation_002_pause_resume
     verdict: OK
+    notes: 'PAUSED: 0 new 0x321 frames over 0.8 s; start resumed -> RUNNING with traffic continuing'
   - id: TC_Simulation_003_step_exact_ticks
     verdict: OK
+    notes: step 500 while PAUSED produced exactly 5 frames and state remained PAUSED
   - id: TC_Simulation_004_stop_and_cleanup
     verdict: OK
+    notes: stop -> STOPPED; sim plugin scope gone from plugin list; node pdu_router remained loaded
   - id: TC_Simulation_005_list_and_watch
-    verdict: NOK
-    notes: 'tick is shown, but not contantly updated: sim-6164101674393297716 │ 48163 │ 3. Tested on Ptyxis terminal'
+    verdict: OK
+    notes: both created sims listed RUNNING; watch printed ~100 ms lines with rising tick 565..1569
   - id: TC_Simulation_006_determinism_same_seed_identical
     verdict: OK
+    notes: two seed-1234 probes produced identical 32-line JSONL
   - id: TC_Simulation_007_different_seed_differs
     verdict: OK
+    notes: seed 4321 vs 1234 differ at line 1 value
   - id: TC_Simulation_008_invalid_scenario_error
     verdict: OK
+    notes: 'RPC error [NOT_FOUND]: scenario not found; sim list unchanged'
   - id: TC_Simulation_009_fault_inject_and_list
     verdict: OK
+    notes: all 5 types injected with fault ids and windows; delay shows from=to=5; list shows all; corruption/drop/packet-drop aliases map to noise/dropout
   - id: TC_Simulation_010_fault_inject_validation
     verdict: OK
+    notes: all five invalid inputs rc=1 with expected messages; fault list unchanged
   - id: TC_Simulation_011_one_live_session
     verdict: OK
+    notes: start B while A active -> FAILED_PRECONDITION rc=1; list shows rows with RUNNING; stop A then start B succeeded
   - id: TC_Simulation_012_reset_rewinds_tick
     verdict: OK
+    notes: running tick 1479..1680 state 2; reset -> tick 0 state 1; start -> RUNNING tick counts up with no monotonic error
   - id: TC_Scenario_001_create_and_get
     verdict: OK
-    notes: 'used scenario in: boat scenario create --file boat-platform/config/scenarios/example.json'
+    notes: create returned example; get reproduced submitted content; list contained example
   - id: TC_Scenario_002_validate_valid
     verdict: OK
-    notes: 'validated scenario: --file boat-platform/config/scenarios/example.json'
+    notes: valid=True, no issues
   - id: TC_Scenario_003_validate_invalid
     verdict: OK
+    notes: semantic validate reports valid=False with undeclared signal and missing plugin, rc=0; structural create rejected INVALID_ARGUMENT missing duration_ticks, not stored
   - id: TC_Scenario_004_delete
-    verdict: NOK
-    notes: scenario is not deleted. Simulation can be created via --scenario id
+    verdict: OK
+    notes: deleted example_b, sim create NOT_FOUND rc=1, second delete NOT_FOUND rc=1; recreated scenario persisted after real gateway restart
   - id: TC_Scenario_005_ai_generated_scenario
     verdict: NOT_TESTED
+    notes: AI-related case skipped as requested
   - id: TC_Replay_001_direct_can_replay_blf
     verdict: OK
+    notes: 432 frames sent and observed on vcan0; run took ~10.3 s matching real-time pace; first frame 100 [4] C8 11 22 33
   - id: TC_Replay_002_direct_channel_mapping
     verdict: OK
+    notes: vcan0=202, vcan1=230 frames (total 432); channel mapping 1-based
   - id: TC_Replay_003_direct_channel_and_id_filter
     verdict: OK
+    notes: 80 frames sent, only IDs 0x040 and 0x0C0 observed
   - id: TC_Replay_004_direct_speed_control
     verdict: OK
+    notes: 'candump median gaps: speed 1.0 ~0.250 s, 2.0 ~0.125 s, 0.5 ~0.500 s, 0 ~0.001 s (1 ms/frame)'
   - id: TC_Replay_005_direct_loop_mode
     verdict: OK
+    notes: 57 frames in 3.2 s (>2 loops); 100 ms (~0.100 s) gap at loops, 50 ms within; Ctrl+C interrupted cleanly
   - id: TC_Replay_006_direct_rejects_pcap
     verdict: OK
+    notes: rc=1, immediate error pointing to boat replay import + start/stream; 0 frames on wire
   - id: TC_Replay_007_direct_pcapng_can_extraction
     verdict: OK
+    notes: 20 CAN frames replayed from mixed.pcapng; Ethernet records skipped with rc=0
   - id: TC_Replay_008_import_blf_frame_count
     verdict: OK
+    notes: accepted True, trace_id demo, frames 432, size 10.9 KB; /tmp/demo.trace created
   - id: TC_Replay_009_server_side_can_stream
     verdict: OK
+    notes: Progress tick lines and Done — 432 frame(s); 432 frames observed on vcan0
   - id: TC_Replay_010_pause_resume_seek_stop
     verdict: OK
+    notes: pause froze count (78->78), resume increased (78->116), seek accepted, stop accepted; candump count stopped increasing afterwards
   - id: TC_Replay_011_repeat_without_reimport
     verdict: OK
+    notes: Second stream onto vcan1 without re-import sent/delivered 432 frames
   - id: TC_Replay_012_eth_pcap_import_global_ip_rewrite
     verdict: OK
+    notes: '12/12 packets captured: all src 192.168.1.1 dst 192.168.1.100, ttl 64, ports 30490/50000/40000 preserved, 12 udp sum ok, no bad checksum'
   - id: TC_Replay_013_eth_ip_map_and_filter
     verdict: OK
+    notes: accepted 8 frames; tcpdump showed 8 packets all between 192.168.0.100 and 192.168.0.101; 10.10.10.12 filtered out
   - id: TC_Replay_014_eth_ethertype_protocol_port_filters
     verdict: OK
+    notes: Import accepted 1 frame; tcpdump showed one 10.10.10.10:40001 > 10.10.10.11:30490 packet
   - id: TC_Replay_015_eth_ipv6_and_icmpv6
     verdict: OK
+    notes: 'Imports 3/2/1 frames. tcpdump: 3 rewritten fe80::100->fe80::200 frames (UDP sum ok, ICMP6 echo id 2 seq 1 icmp6 sum ok, HBH preserved with UDP sum ok); UDP subset 2 no ICMP; ICMP subset 1; no bad checksums'
   - id: TC_Replay_016_eth_mac_map_playback_time
     verdict: OK
+    notes: 12 patterns generated; .100<->.101 mapped to 02:de:ad:be:ef:01/02; sender 10.10.10.12 kept capture MAC 02:00:00:00:00:02
   - id: TC_Replay_017_import_mixed_pcapng
     verdict: OK
+    notes: 'Import 30 frames; playback observed simultaneously: 20 CAN on vcan0, 10 Ethernet on veth0'
   - id: TC_Replay_018_export_trace_to_pcapng
     verdict: OK
+    notes: Export can_frames=20 eth_frames=10 skipped=0; tshark shows interfaces can1 (20) and eth0 (10) with CAN IDs; re-import mix2 = 30 frames
   - id: TC_Replay_019_export_skips_tcp_pdu
     verdict: OK
+    notes: Export can_frames=3 eth_frames=2 skipped=2, rc=0; output pcapng valid and re-imports 5 frames
+  - id: TC_Replay_020_from_events
+    verdict: NOT_TESTED
+    notes: Not implemented in v0.2.0 (#139); definition says rate NOT_TESTED
   - id: TC_Replay_021_import_unsupported_format
     verdict: OK
+    notes: 'rc=1, ''Unsupported trace format .txt. Supported: .pcap, .pcapng, .asc, .blf''; nothing uploaded'
   - id: TC_Replay_022_import_corrupt_pcapng
     verdict: OK
+    notes: rc=1, 'Truncated pcapng block' with no traceback, nothing imported (message wrapped over 2 lines)
   - id: TC_Replay_023_import_larger_than_4mib
     verdict: OK
+    notes: accepted True, frames 200000, size 6216.2 KB (~6.2 MB), completed in 2.7 s via streaming import
   - id: TC_Replay_024_trace_id_validation
     verdict: OK
+    notes: traversal and a/b rejected rc=1 with trace_id must match message and no repr dump; ok.trace-1 accepted 47 frames; /tmp/evil absent, /tmp/ok.trace-1.trace exists
   - id: TC_Replay_025_pause_resume_no_burst
     verdict: OK
+    notes: 3.28 s gap during pause; after resume 10-11 frames per 10 ms window, no burst
   - id: TC_Replay_026_unknown_ids_clean_error
     verdict: OK
+    notes: start unknown trace NOT_FOUND trace id not found rc=1; seek/pause/resume/stop unknown replay NOT_FOUND replay not found rc=1; no traceback
+  - id: TC_Recording_001_cli_record_pcapng_mixed
+    verdict: OK
+    notes: 'One pcapng with 2 interfaces: 20 SocketCAN frames 0x201..0x214 on vcan0 and 10 Ethernet frames on veth0'
+  - id: TC_Recording_002_cli_record_asc
+    verdict: OK
+    notes: python-can ASCReader read 20 frames, IDs 0x201..0x214, channel 0, timestamps present
+  - id: TC_Recording_003_cli_record_blf
+    verdict: OK
+    notes: BLF contains 0x123 classic and 0x124 CAN FD is_fd=True bitrate_switch=True (F/BS)
+  - id: TC_Recording_004_cli_record_legacy_pcap_two_files
+    verdict: OK
+    notes: 'Two files: *_can.pcap SocketCAN 20 packets, *_eth.pcap Ethernet 10 packets'
+  - id: TC_Recording_005_ui_session_lifecycle
+    verdict: OK
+    notes: POST /api/sessions active counters rose 0->20 CAN and 0->10 ETH; stop moved to history with name/size; downloaded pcapng had 20 vcan0 + 10 veth0 frames
+  - id: TC_Recording_006_ui_format_validation
+    verdict: OK
+    notes: POST format xyz -> HTTP 400 naming asc/blf/pcap/pcapng; page JS disables ETH checkboxes for asc/blf and enables for pcap/pcapng
+  - id: TC_Recording_007_signals_sidecar_jsonl
+    verdict: OK
+    notes: Commander published vehicle.speed 12.5; sidecar line {"ts":...,"name":"vehicle.speed","type":"number","value":12.5}
+  - id: TC_Recording_008_record_replay_roundtrip
+    verdict: OK
+    notes: Recorded 20 CAN frames, imported pcapng, replayed to vcan1; candump got exactly 0x201..0x214 in order
+  - id: TC_Recording_009_asc_blf_without_python_can
+    verdict: OK
+    notes: '/tmp/nocan venv: ASC and BLF POST return HTTP 500 ''python-can is not installed; cannot write ASC or BLF'', recorder stays up; PCAPNG records 1 frame'
   - id: TC_PDU_001_route_and_send
     verdict: OK
+    notes: Route created, send emitted vcan0 100 [4] AA BB CC DD; list-routes shows 0x100 CAN vcan0
   - id: TC_PDU_002_cyclic_transmission_schedule
     verdict: OK
+    notes: 33 frames over 3.2 s; deltas ~0.100 s, median 0.099998 s
   - id: TC_PDU_003_remove_route_stops_transmission
     verdict: OK
+    notes: remove-route returns True; list-routes empty; capture shows 6 frames during CLI call then no more over 2 s
   - id: TC_PDU_004_ipdu_group_enable_disable
     verdict: OK
+    notes: 'Disabled group: 0 frames in 0.8 s; after enable: 20 frames (10x0x100 + 10x0x200); list-groups shows Safety members and enabled=yes'
   - id: TC_PDU_005_subscribe
     verdict: OK
+    notes: 9 rows over ~1.1 s, every ~100 ms, pdu_id 0x00000100 payload AABBCCDD
   - id: TC_PDU_006_signal_packing_from_database
-    verdict: NOK
-    notes: 1. Commander let user only select databases only from config folder. pdu_db_mixed_signals.json has other path. 2 Selected Message is not observed on vcan.
+    verdict: OK
+    notes: Commander sent 321 [8] D0 07 8C FC 18 01 FF 00 for Page=1 and D0 07 8C FC 18 00 00 00 for Page=0
   - id: TC_PDU_007_db_inspection_cli
-    verdict: NOK
-    notes: boat db list returns a TypeError as it expects a integer not a string
+    verdict: OK
+    notes: db list=5 messages; Motor_1 has 0x7B, Clamp15 and MotorSpeed; signal-routes 15.2->31.1 and 15.1->32.1
   - id: TC_PDU_008_grpc_delegation_to_plugin
     verdict: OK
+    notes: 'Without plugin: RPC error [NOT_FOUND]: PduRouter plugin not loaded, rc=1'
   - id: TC_PDU_009_frame_send_pdu_dispatch
     verdict: OK
+    notes: boat frame send --bus-type pdu --data 001122 --pdu-id 0x100 rc=0; candump showed vcan0 100 [3] 00 11 22
   - id: TC_PDU_010_e2e_metadata_roundtrip
-    verdict: NOK
-    notes: 'AttributeError: ''list'' object has no attribute ''get'''
+    verdict: NOT_TESTED
+    notes: E2E case skipped as requested
   - id: TC_CanTp_001_configure_session
     verdict: OK
+    notes: Both sessions listed on vcan2/vcan3 with 0x101<->0x102, rx_state/tx_state IDLE
   - id: TC_CanTp_002_single_frame_send
     verdict: OK
+    notes: 'candump vcan2: 101 [8] 05 01 02 03 04 05 CC CC'
   - id: TC_CanTp_003_multi_frame_segmentation
     verdict: OK
+    notes: FF 10 14 00 01 02 03 04 05, FC 30 00 00 CC..., CF 21 06 07..., CF 22 0D 0E 0F 10 11 12 13; subscriber nsdu 0x2 received 20-byte payload
   - id: TC_CanTp_004_always_on_reception
     verdict: OK
+    notes: Manual SF 102#0102030405 produced subscriber row nsdu_id 0x1 data 02, iface vcan2
   - id: TC_CanTp_005_send_without_configuration
     verdict: OK
+    notes: 'With --iface: FAILED_PRECONDITION no N-SDU connection configured for nsdu_id=0x999; without iface: FAILED_PRECONDITION multiple CanTp instances loaded (vcan2, vcan3), specify --iface'
   - id: TC_CanTp_006_n_bs_timeout
     verdict: OK
+    notes: After send tx_state=WAIT_FC; after 3.3 s tx_state=IDLE
   - id: TC_CanTp_007_n_cr_timeout
     verdict: OK
+    notes: After FF rx_state=WAIT_CF; after 3.2 s rx_state=IDLE
   - id: TC_CanTp_008_extended_addressing
     verdict: OK
+    notes: candump showed address byte 08 on frames to/from 0x108 direction and 07 in reverse; subscriber reassembled payload on nsdu 0x5 and 0x6
   - id: TC_CanTp_009_mixed_addressing_disambiguation
     verdict: OK
+    notes: Same CAN ID 0x110 with address bytes 0A/0B routed to 0x7 (11223344) and 0x8 (55667788)
   - id: TC_CanTp_010_configure_rejects_ambiguous_target_addr
     verdict: OK
+    notes: Duplicate target_addr=0x102 normal mode rejected FAILED_PRECONDITION explaining distinct address_byte requirement
   - id: TC_CanTp_011_configure_rejects_busy_session
     verdict: OK
+    notes: rx_state WAIT_CF; reconfigure rejected FAILED_PRECONDITION active transfer; after 5.2 s timeout reconfigure rc=0
   - id: TC_CanTp_012_29bit_normal_fixed_addressing
     verdict: OK
+    notes: candump showed 29-bit IDs 18DAF110/18DA10F1; both directions reassembled (15-byte and 4-byte) in subscriber
   - id: TC_CanTp_013_can_fd_brs
     verdict: OK
+    notes: 'candump -x vcanfd0: A frame TX with B flag set, B frame without B flag; 64-byte FD frames padded with CC'
   - id: TC_CanTp_014_pad_byte_configurable
     verdict: OK
+    notes: 'candump vcanfd0: 64-byte frame padded with AB after payload 00 04 11 22 33 44'
   - id: TC_CanTp_015_subscribe_errors
-    verdict: INCONCLUSIVE
-    notes: Testcase needs adaption
+    verdict: OK
+    notes: 'Events: WRONG_SN expected CF seq 1 got 2; BUFFER_OVFLW FF_DL (38) exceeds rx_buffer_size (20); BUFFER_OVFLW peer sent FC(Overflow); TIMEOUT_CR N_Cr expired after 5000ms; all nsdu 0x9 iface vcan2'
   - id: TC_CanTp_016_ff_dl_4095_limit
     verdict: OK
+    notes: 4096 bytes rejected INVALID_ARGUMENT FF_DL limit rc=1; 4095 bytes initiated rc=0, first frame 101 1F FF AB..., last 101 29 AB CC...
   - id: TC_CanTp_017_malformed_flow_control
     verdict: OK
+    notes: 'Events: INVALID_FS Flow Status 3; short FC ignored then TIMEOUT_BS after 10000ms; six FC(Wait) -> WFT_OVRN N_WFTmax exceeded; nsdu 0x3 iface vcan2; gateway stayed up'
   - id: TC_Plugins_001_register_list_info_unload
     verdict: OK
+    notes: pdu_router registered in sim scope, listed loaded True, info version unknown, unload returned True, list empty
   - id: TC_Plugins_002_json_config_applied
-    verdict: INCONCLUSIVE
-    notes: json reaches plugin, however no load-time error when using malformed JSON. It just gets ignored. Check expectation
+    verdict: OK
+    notes: Step1 0x456 every 1.0 s and config show exact JSON loaded True; step2 malformed JSON loaded True and 0x456 still sent, text unchanged; step3 missing out -> Plugin initialize() failed with plugin reason, loaded False, gateway still answers
   - id: TC_Plugins_003_declared_buses_filtering
     verdict: OK
+    notes: can_only.log contains only can|vcan0|8|291; no Ethernet line for CAN-only plugin
   - id: TC_Plugins_004_publish_path_through_frame_sink
     verdict: OK
-    notes: works only if plugin is started together with gateway, when plugin is registered in running gw it does not send
+    notes: candump showed 0x321 every ~100 ms with data 01 02 03 04 05 06 07 08
   - id: TC_Plugins_005_dual_manager_independence
     verdict: OK
+    notes: Before sim only 0x322 (1 frame/1.6s); during sim both 0x321 (13 frames) and 0x322 (2); plugin list had sim+node; stop -> STOPPED, sim gone, node stayed, after only 0x322 (2 frames/2.3s)
   - id: TC_Plugins_006_replayed_frames_reach_plugins
     verdict: OK
+    notes: recording_short.blf imported 20 frames; replay delivered all 20 to frame_meta_plugin log (can|vcan0|8|256..275)
   - id: TC_Plugins_007_nonexistent_so_error
     verdict: OK
-    notes: Error is shown as expected
+    notes: 'Startup logged Failed to load plugin ''/no/such/plugin.so'': cannot open shared object file; plugin register rc=1 INTERNAL same error; gateway still lists interfaces'
   - id: TC_WebUIs_001_all_uis_reachable
     verdict: OK
+    notes: All ports 8086/8080/8081/8082/8083 returned HTTP 200, BoAt title and boat header
   - id: TC_WebUIs_002_shared_navigation
     verdict: OK
+    notes: Each page nav has exactly Launcher/Dashboard/Nodes/Commander/Recorder with data-port; JS highlights current port and uses window.location.hostname
   - id: TC_WebUIs_003_launcher_interface_creation
     verdict: OK
+    notes: POST /api/interfaces/vcan?name=vcan7 -> ok; ip link show vcan7 present UP and Launcher list includes vcan7
   - id: TC_WebUIs_004_launcher_gateway_lifecycle
     verdict: OK
-    notes: 'Testcase is ok. Issue found: A database is autoimported when (re)loading webpage + interfaces are autocreated.'
+    notes: Launcher started gateway vcan0; log streamed lines and list-ifaces worked; stop exited code 0; pdu select response listed needed_can/needed_eth, no interfaces created on select or reload, vcan0 stayed assigned
   - id: TC_WebUIs_005_dashboard_live_frames
-    verdict: NOK
-    notes: only every second message appears in the live CAN trace
+    verdict: OK
+    notes: 10 frames 0x100..0x109 with data 00..09 all appeared in /api/can total=10
   - id: TC_WebUIs_006_nodes_start_stop
     verdict: OK
+    notes: Control panel started cyclic_can_sender; log showed 'sending 0x300 on vcan0 every 1000 ms' while running; candump saw 3x 0x300; stop logged exiting code 0 and frames stopped
   - id: TC_WebUIs_007_commander_raw_send
     verdict: OK
+    notes: POST /api/can/send 0x321 0102 -> ok; candump vcan0 showed 321 [2] 01 02
   - id: TC_WebUIs_008_commander_pdu_composed_send
     verdict: OK
-    notes: interface for mixedSignals message is defined to be sent to Test_CAN. Therefore gw has to be started here wit the same database (or Test_CAN shall be available)
+    notes: 'No iface: ok=false naming bus and listing vcan0/vcan1, 0 frames; vcan0 selected persisted after reload; send gave 321 [8] 00 00 64 00 00 00 00 00; 40000 rejected with 0..32767.5 rpm; cyclic 0x321 every ~100ms; gateway down showed UNAVAILABLE error naming msg, after restart status error cleared and frames resumed'
   - id: TC_WebUIs_009_debug_grpc_inspector
-    verdict: NOK
-    notes: No RPCs observed in debug Traffic Inspector
+    verdict: OK
+    notes: Debug /api/events showed CALL_END FrameService/ListInterfaces with peer, status_code 0 and duration_us 74; CALL_START/MSG_RECV/MSG_SEND also present and filter map/button classes in page JS
   - id: TC_WebUIs_010_ui_behavior_gateway_down
     verdict: OK
+    notes: With gateway stopped all pages still HTTP 200; dashboard/control health {running:false}; Commander send returned clean gRPC error detail; no traceback in logs; health returned true after restart
   - id: TC_WebUIs_011_node_gateway_restart_resilience
     verdict: OK
+    notes: 'Before stop saw 0x300 and 0x7E8 reply; gateway stop: both processes stayed alive and logged send failed/stream failed reconnecting; restart: both resumed on their own, 0x300 and 0x7E8 reply again'
   - id: TC_WebUIs_012_plugin_based_nodes
-    verdict: NOT_TESTED
-    notes: testcase too long and not proper described. Needs rework
+    verdict: OK
+    notes: Node logged sending PDU 0x100 every 500 ms; candump saw 5 frames 100 data 01..08 in 2.2s; Ctrl+C printed shutting down and 0 further 0x100 frames
   - id: TC_WebUIs_013_loopback_bind_by_default
     verdict: OK
+    notes: All 9 services on 127.0.0.1 (8080-8084,8086-8090); BOAT_DASH_BIND=0.0.0.0 moved only dashboard to 0.0.0.0:8080; traversal requests returned 4x Path must be inside ... and Recorder HTTP 404 Not Found, no file content
   - id: TC_WebUIs_014_dashboard_metrics_panel
-    verdict: NOK
-    notes: no highlighting, tick is always 0 value is most 0 simetimes -1
+    verdict: OK
+    notes: Metrics included can.vcan0.*, grpc.*.dropped, event_bus/event_store; initial all 0, bus_state n/a, HTML shows CAN badge and Sim tick –; under cangen rx_dropped=140914 marked bad and sorted top; after stop live=false with stale styling; after restart live=true and rx_dropped back to 0
+  - id: TC_WebUIs_015_can_tp_node_segmentation
+    verdict: OK
+    notes: Trigger 05 -> SF 200 05 00 01 02 03 04 CC CC; trigger 14 -> FF 200 10 14 00 01 02 03 04 05 then FC 201 30 00 00... and CF 21 06 07 08 09 0A 0B 0C, 22 0D 0E 0F 10 11 12 13
+  - id: TC_WebUIs_016_can_tp_node_trigger_length
+    verdict: OK
+    notes: Empty trigger -> default FF 200 10 08 00 01 02 03 04 05 then CF 21 06 07 CC...; trigger 00 sent no 0x200 and log said 'trigger requested 0 bytes -- nothing to send'
+  - id: TC_WebUIs_017_plugin_nodes_without_plugin
+    verdict: OK
+    notes: pdu node logged configure_route failed -- is pdu_router loaded, kept retrying, 0 frames on 0x100; can_tp node logged NOT_FOUND no CanTp plugin loaded for iface vcan0, dropped trigger, stayed running, no 0x200
+  - id: TC_WebUIs_018_plugin_nodes_gateway_restart
+    verdict: OK
+    notes: 'Before restart saw 0x200 SF and 0x100; after kill -9 both nodes stayed alive and logged retry/reconnect; restarted gateway: 0x100 returned on its own; first trigger produced 0x200 SF and log showed send() raised FAILED_PRECONDITION then reconfiguring and retrying once'
   - id: TC_Tools_001_tools_work_offline
     verdict: OK
+    notes: Gateway stopped; TA analyzed recording.blf (432 frames), Eth Analyzer capture.pcap (12), PDU Editor loaded pdu_db_example.json (5 messages) and validated valid, Trace Editor loaded systemtest_edited.trace (7)
   - id: TC_Tools_002_tool_navigation_separation
     verdict: OK
+    notes: All four tool pages and /howto list exactly Trace Editor, Trace Analyzer, Eth Analyzer, PDU Editor in that order with current highlighted; no gateway UIs
   - id: TC_Tools_003_pdu_editor_create_validate_save
-    verdict: NOK
-    notes: 'validation fails via: ''1'' is not of type ''integer'' (path: messages → 0 → signals → 1 → ByteOrder) ans Signals disapper from TC_Tools_003.json'
+    verdict: OK
+    notes: Created Message_1 CAN ID 291, Intel 16-bit start0 factor0.5 and Motorola 16-bit start23 offset-40; changed Bus/TestBus and CycleTime/50 and both signals intact; valid=true, saved/reloaded systemtest_pdu_db_new.json; boat db show shows Intel and Motorola signals
   - id: TC_Tools_004_pdu_editor_schema_violation
-    verdict: NOK
-    notes: 'also error: ''1'' is not of type ''integer'' (path: messages → 0 → signals → 3 → ByteOrder)'
+    verdict: OK
+    notes: Validate invalid=false naming Length minimum 1 for signal 0 and warning OverlapA/OverlapB overlap; save without force returned error and wrote nothing; force save wrote systemtest_pdu_db_invalid.json
   - id: TC_Tools_005_trace_analyzer_stage1_messages
     verdict: OK
+    notes: '906 frames, 3 IDs: 0xA0 ch1 300 frames DLC8 20ms Cyclic duplicate_ch 2:300; 0xB0 ch1 300 DLC8 20ms Cyclic; 0x1A0 ch1 6 DLC1 Spontaneous'
   - id: TC_Tools_006_trace_analyzer_counters_and_signals
     verdict: OK
+    notes: 'Stage2 elapsed 0.11s: 0xA0 Counter_1 + CRC8P01 + E2E_Profile_1; 0xB0 Counter_1; 0x1A0 none. Stage3 elapsed 0.04s: 0xA0 Signal_1 Unsigned, 0xB0 Signal_1 Unsigned, 0x1A0 State_1 Bool'
   - id: TC_Tools_007_trace_analyzer_pdu_db_export
     verdict: OK
-    notes: however it is not possible to name the databse.
+    notes: Exported 4 messages to systemtest_analysis_pdu_db.json (0xA0 CAN_1, 0xB0 CAN_1, 0x1A0 CAN_1, 0xA0_ch2); PDU Editor validate valid=true no warnings; 0xA0 has CRC8P01 len8 start0, Counter_1 len4 start8, Signal_3 len8 start16; 0xB0 Counter_1 len8 start0 and Signal_2 len8 start16
   - id: TC_Tools_008_trace_analyzer_convert_to_trace
     verdict: OK
-    notes: loading and handling is very slow
+    notes: Analyzed systemtest_recording.blf 432 frames; convert wrote traces/systemtest_recording.trace; Trace Editor loaded count 432
   - id: TC_Tools_009_trace_analyzer_pcapng_input
     verdict: OK
+    notes: mixed.pcapng analyzed 30 frames/16 IDs with warning 'skipped 10 non-CAN frame(s) (ETHERNET) -- not analyzed by this tool'
   - id: TC_Tools_010_trace_editor_load_filter_edit_save
     verdict: OK
-    notes: edited.trace has to be copied first to /tmp folder. only /tmp folder and ..../config/.. folders are alowed paths to browse. TC needs adaption
+    notes: Loaded 7 frames, only one 0x101 (index1); edited payload FF010203 DLC4 saved and reloaded; cmp -l original vs traces copy printed single line '52 1 377'; UI recomputes DLC from payload
   - id: TC_Tools_011_trace_editor_insert_delete_warnings
     verdict: OK
+    notes: 'Inserted copy of first frame at index1 with timestamp 99000000 -> 8; delete indices 6,7 -> 6 frames indices0..5; save warning: Frame #2 timestamp 2000000 earlier than preceding 99000000'
   - id: TC_Tools_012_trace_editor_export_pcapng
     verdict: OK
+    notes: Export returned can_frames=3 eth_frames=2 skipped=2; tshark shows 5 packets; replay import tools012 accepted True 5 frames
   - id: TC_Tools_013_trace_editor_push_to_gateway
     verdict: OK
+    notes: Edited frame 0 payload to CAFEBABE, push trace edited returned ok count7; replay stream edited --buses vcan0; candump showed vcan0 100 [4] CA FE BA BE
   - id: TC_Tools_014_eth_analyzer_full_analysis
     verdict: OK
+    notes: 'capture_rich: 12 frames, EtherType IPv4=9 IPv6=3, 1 VLAN, 6 nodes, 4 UDP flows, 1 TCP session (client/server confirmed, DoIP true), DoIP server 10.10.10.11, SOME/IP catalog 0xFFFF/0x8100'
   - id: TC_Tools_015_eth_analyzer_autosar_pdu_stage
     verdict: OK
+    notes: 'Autosar pcap: 103 frames, 3 PDU-multiplex flows (two Cyclic 20ms, fd00::20 Spontaneous), Stage2 3 PDUs: 0x20001 50 frames 8B 20ms Cyclic with 50 duplicate copies from N1 eliminated, 0x20002 50 frames 4B 20ms Cyclic, 0x20003 3 frames Spontaneous; rich pcap Stage2 gave 0x10001 and 0x10002 each 1 frame 8B'
   - id: TC_Tools_016_eth_analyzer_csv_export_and_pcapng
-    verdict: NOT_TESTED
-    notes: test is confusing
+    verdict: OK
+    notes: 'Rich analysis: 12 total frames, UDP flows table 4 rows; CSV columns SrcIP/SrcPort/DstIP/DstPort/Frames/Bytes/.../True-False tags via client CSV; mixed.pcapng yielded total_frames 10, no error/warning'
   - id: TC_Tools_017_dbc2boatjson_conversion
-    verdict: NOK
-    notes: boat db show crashes
+    verdict: OK
+    notes: 'dbc2boatjson --validate reported 2 messages 8 signals, Schema validation passed; PDU Editor loaded/validated no errors/warnings; db show: OutsideTemp Motorola, MuxState MUX, SignalA/B mux 0/1, FourWheelDrive 0=Off,1=On, CycleTime 100 ms, VehicleSpeed comment present'
   - id: TC_Tools_018_analyzer_invalid_input_errors
     verdict: OK
+    notes: TA missing -> HTTP 404 File not found; notes.txt -> 400 Unsupported format .txt listing .blf/.asc/.trace/.pcapng; capture.pcap -> 400 Unsupported format .pcap listing supported; Eth Analyzer recording.blf -> 400 Unsupported format .blf listing .pcap/.pcapng; both services stayed HTTP 200
   - id: TC_Tools_019_dbc2boatjson_minmax_unscaled
     verdict: OK
-    notes: No idea what the last sentence has to do with the expected result of this tc
+    notes: VehicleSpeed Min 0.0 Max 400.0 (factor0.01); OutsideTemp Min -50.0 Max 77.5 (factor0.5 offset-50) - not rescaled
   - id: TC_CLI_001_help_all_subcommands
     verdict: OK
+    notes: boat --help rc=0; sim/scenario/replay/frame/can-tp/pdu/plugin/db/trace/test/ai --help all rc=0 with options; trace start help lists asc | blf | pcap | pcapng
   - id: TC_CLI_002_host_flag
     verdict: OK
+    notes: --host localhost:50099 listed vcan0; without --host default 50051 returned RPC error [UNAVAILABLE] rc=1
   - id: TC_CLI_003_json_mode
     verdict: OK
+    notes: jq parsed --json frame list-ifaces array with vcan0; --json pdu list-routes select .transport==CAN returned 0x100 CAN vcan0 entry
   - id: TC_CLI_004_gateway_unreachable_error
     verdict: OK
+    notes: 'No gateway on 50051: sim list rc=1 and frame send rc=1, both clean RPC error [UNAVAILABLE], no traceback'
   - id: TC_CLI_005_invalid_argument_handling
     verdict: OK
+    notes: notahex -> Invalid numeric value rc=1; GGHH -> Invalid hex payload rc=1; missing_file.blf -> File not found rc=1
   - id: TC_CLI_006_system_test_runner
     verdict: OK
+    notes: 'list-environments showed 4 including can-loopback-routing; run rc=0 Results: 1/1 passed; report.json/html/junit.xml in reports/20261218_095658_TC_CANLOOP_001; pcapng had 100 can0 + 100 can1 frames'
   - id: TC_CLI_007_ai_assistants
     verdict: NOT_TESTED
-    notes: no AI test for now
+    notes: AI-related case skipped as requested
   - id: TC_CLI_008_boat_host_env_var
     verdict: OK
+    notes: '--help showed [default: 192.168.9.9:50052]; explicit --host localhost:50099 reached gateway; Python BoAtClient/FrameNode resolved BOAT_HOST when set and localhost:50051 when unset'
+  - id: TC_LauncherAgent_001_create_and_auto_allocate_port
+    verdict: OK
+    notes: POST a -> grpc_port 50051, POST b -> 50052; stopped definitions reserve ports
+  - id: TC_LauncherAgent_002_start_independent_instances
+    verdict: OK
+    notes: Both started with distinct PIDs (3087781, 3087785), logs show listening on 50051/50052; CLI reachable on both ports
+  - id: TC_LauncherAgent_003_rejects_duplicate_explicit_port
+    verdict: OK
+    notes: POST name c grpc_port 50051 -> HTTP 400 'port 50051 is already assigned to another tracked instance'; existing unaffected
+  - id: TC_LauncherAgent_004_delete_refused_while_running
+    verdict: OK
+    notes: DELETE while running -> HTTP 409 'instance ... is running; stop it first'; stop returned exit_code 0; DELETE then HTTP 200
+  - id: TC_LauncherAgent_005_host_info
+    verdict: OK
+    notes: GET /api/host/info returned hostname, interfaces list, gateway_bins under build/debug and build/release, and built plugin .so paths with schemas
+  - id: TC_LauncherAgent_006_update_edit_in_place
+    verdict: OK
+    notes: PUT stopped instance kept same id and accepted its own port 50052, updated name/can_ifaces; start worked; PUT while running -> HTTP 409 '... is running; stop it first'
+  - id: TC_LauncherAgent_007_invocation_independent_paths
+    verdict: OK
+    notes: Started from admin_gui via ../ui/launcher_agent.py; host/info gateway_bins clean '/home/testuser/BoAt/boat-platform/build/...' with no admin_gui/..
+  - id: TC_LauncherAgent_008_discovers_external_gateways
+    verdict: OK
+    notes: external:<pid> listed managed false with grpc_port 50077, can_ifaces [vcan0], can_tp.so config {iface:vcan0}; start/delete/get all HTTP 400 unmanaged message; log fixed not-captured text; stop HTTP 200 and process exited, row gone
+  - id: TC_LauncherAgent_009_node_lifecycle
+    verdict: OK
+    notes: node-scripts listed 4 scripts; node created/started with can_id 0x345 data AB cycle 200ms; frames every ~200ms; DELETE while running HTTP 409; log showed sending line; stop then delete succeeded, 0 frames after stop
+  - id: TC_LauncherAgent_010_loopback_bind_by_default
+    verdict: OK
+    notes: Default and BOAT_AGENT_BIND= listened on 127.0.0.1:8095 and connection via 200.200.0.101 refused (curl rc7); BOAT_AGENT_BIND=0.0.0.0 listened 0.0.0.0:8095 and remote address returned HTTP 200
+  - id: TC_LauncherAgent_011_adopt_external_gateway
+    verdict: OK
+    notes: Adopted external:pid -> new id 32443aaf name adopted-gw managed true same pid/port/config, external row gone; stop terminated adopted pid; start spawned new pid 3088042 with same config and can_tp plugin loaded/JSON valid
+  - id: TC_LauncherAgent_012_stopped_definitions_persist
+    verdict: OK
+    notes: State file mode 0600 contained persist-me with no status while stopped; while running file had instances [] (running omitted); hand gateway 50077 on agent restart reappeared as external:<pid> and persist-me as stopped managed true, no duplicate
+  - id: TC_AdminGui_001_add_host_and_poll
+    verdict: OK
+    notes: 'Offscreen UI: host list showed ''● local — http://127.0.0.1:8090'' and ''○ dead — http://localhost:8099''; instance table matched agent GET; dead removed cleanly'
+  - id: TC_AdminGui_002_create_start_stop_via_ui_actions
+    verdict: OK
+    notes: NewInstanceDialog payload created ui-demo on auto port 50051; table row appeared; Start -> running with real PID 3089415, log contained '[Gateway] gRPC server listening'; Stop -> stopped exit_code 0
+  - id: TC_AdminGui_003_delete_refused_while_running
+    verdict: OK
+    notes: Delete on running row surfaced warning 'Delete failed' with agent 409 'instance ... is running; stop it first'; instance stayed running
+  - id: TC_AdminGui_004_multi_host_aggregation
+    verdict: OK
+    notes: Two agents (127.0.0.1:8090 and 127.0.0.2:8096) rows shown with Host local/other; Start on other's h2gw started only h2 agent instance, local h1gw stayed stopped
+  - id: TC_AdminGui_005_interfaces_and_plugins_columns
+    verdict: OK
+    notes: Row showed Interfaces 'vcan0, vcan1, veth0' and Plugins 'can_tp.so [vcan0], pdu_router.so'; columns resized to content widths
+  - id: TC_AdminGui_006_new_instance_dropdown_pickers
+    verdict: OK
+    notes: CAN combo populated with host interfaces; dropdown vcan0 and manualcan both collected; plugins can_tp config {iface:vcan0} and pdu_router {} stored structured; invalid JSON showed warning and added nothing; created row matched
+  - id: TC_AdminGui_007_edit_instance
+    verdict: OK
+    notes: Edit dialog titled 'Edit Gateway Instance', Host combo disabled showing local; can/plugins/port 50052 prefilled; rename + eth veth0 updated same id 140bc24c; table and cmdline view reflected changes
+  - id: TC_AdminGui_008_equivalent_command_line
+    verdict: OK
+    notes: Panel line included CAN, port 50073, quoted plugin JSON and binary; ran it via sh, boat config show showed can_tp config {"iface":"vcan0"} valid JSON/loaded; after editing to add veth0 panel updated immediately
+  - id: TC_AdminGui_009_paste_command_line_to_fill
+    verdict: OK
+    notes: Parse & Fill populated can vcan0,vcan1, port 50066, pdu_router {} and can_tp {iface:vcan1}, gateway_bin; created instance formatted back equal to original line (round trip)
+  - id: TC_AdminGui_010_managed_column_and_external_guard
+    verdict: OK
+    notes: Managed running row showed Yes, external:<pid> showed No; external Edit/Start/Delete each showed 'Not managed ... Stop and Adopt still work' without changing it; Stop terminated manual process and row vanished
+  - id: TC_AdminGui_011_selection_cleared_when_selected_row_vanishes
+    verdict: OK
+    notes: Stopping selected external row externally caused rebuild to clear selection/win._selected; Stop with no selection showed 'Select an instance in the table first.' and rowA stayed running; selecting rowA then stopped it
+  - id: TC_AdminGui_012_save_and_load_session
+    verdict: OK
+    notes: 'Saved YAML had local host with 2 managed instances (sess-a with eth/plugin/port/gateway_bin, sess-b), node and test run fields, no external row; after wipe fresh app with clean hosts loaded it: host added, 2 instances + node + test run recreated under new ids, all stopped, fields matched'
+  - id: TC_AdminGui_013_nodes_tab
+    verdict: OK
+    notes: Nodes script dropdown listed 4 scripts and docstring; created node via dialog target localhost:50051; cmdline panel exact BOAT_HOST=... python3 <script> args; Start produced 0x346 frames on vcan0 and log; edit-while-running got agent 409 Edit failed; Stop then Edit renamed to renamed-node
+  - id: TC_AdminGui_014_node_target_gateway_dropdown_and_paste
+    verdict: OK
+    notes: Dropdown showed 'node-gw — localhost:50051 (running)' and stopgw; pick stored localhost:50051; bare 50053 normalized localhost:50053; somehost:1234 passed through; pasted BOAT_HOST line parsed Target/Script/Extra args and created matching node
+  - id: TC_AdminGui_015_node_target_gateway_spans_all_hosts
+    verdict: OK
+    notes: 'With hosts 127.0.0.1:8090 (local) and 127.0.0.2:8096 (other): local view showed own h1run untagged -> localhost:50054 and [other] h2run -> 127.0.0.2:50055; switched to other roles flipped; cross-host pick resolved Target Host to 127.0.0.1:50054'
+  - id: TC_AdminGui_016_node_dynamic_argument_fields
+    verdict: OK
+    notes: cyclic_can_sender fields exactly --iface/--can-id/--data/--cycle-ms/--fd/--brs, no --address; placeholders e.g. defaults and help for --data; fd/brs checkboxes; populated fields produced leading --flag value pairs plus leftover --not-a-real-flag xyz; Edit pre-filled iface/cycle/fd and left only unknown arg; no-schema selection hid group and left empty args
+  - id: TC_AdminGui_017_plugin_config_schema_fields
+    verdict: OK
+    notes: tcp.so showed 15 fields matching tcp.schema.json, nagle/standalone checkboxes; entering retry_ms 2500/max_retries 7/nagle false added typed config; probe.so mode dropdown [passive,active,both] default both, buses placeholder 'e.g. can'; pdu_router hid config group
+  - id: TC_AdminGui_018_test_runs_tab
+    verdict: OK
+    notes: Table columns exactly Host,Name,ID,Manifest,Environment,Result,Status,PID,Uptime; manifest dropdown showed can-loopback-routing-suite (1 test); selecting auto-selected env can-loopback-routing; created gui-run with --verbose; Start saw running PID then stopped with Result PASS; log contained --verbose and [PASS] TC_CANLOOP_001; report_dir reports/admin_gui/aa1298c0
+  - id: TC_AdminGui_019_test_run_report_viewer
+    verdict: OK
+    notes: Before start dialog showed 'No report directory yet ... start the run first' no crash; after finish summary 'reports/admin_gui/aa1298c0 — 1/1 passed', one tree row TC_CANLOOP_001 PASS 1071ms, detail showed description/verdict/duration and artifacts report.html/report.junit.xml/stdout.txt; Refresh re-fetched same
+  - id: TC_AdminGui_020_interfaces_tab
+    verdict: OK
+    notes: Columns exact Host,Name,Type,CAN Config,Up,Operstate,MAC with physical can0 present; long veth name showed red peer warning (18 chars) and rejected client-side; vcan agui_vcan created/up, Down->down, Up->up; Configure CAN on vcan refused with virtual message; Delete vcan removed it, delete can0 refused only vcan/veth; testpair+peer both listed, deleting one removed both; can0 FD 500000/2000000 prefill (with Down state) then changed to 250000 classic fd off down, ip -d confirmed no FD/bitrate 250000; restored 500000 up
+  - id: TC_AdminGui_021_dark_theme_sidebar_redesign
+    verdict: OK
+    notes: 'Sidebar has 5 pages Gateway/Nodes/Test Runs/Interfaces/Settings with icons, Settings page empty; dark stylesheet has #1b1d27/#14151d, rounded pill selection, primary/danger button selectors, table alternate rows, QDialog dark; 12 Start/Up primary and Stop/Down/Delete danger buttons found; status colors green/red for running/exited:1/Yes/PASS/FAIL; Add/Remove Host and Save/Load Session buttons on Gateway page'
+  - id: TC_AdminGui_022_can_config_column
+    verdict: OK
+    notes: 'CAN Config cell: vcan0 ''virtual'', can0 ''500000 bps, 87.5% SP'', veth0/lo ''—''; can0 tooltip ''Nominal: 500000 bps — sample point 87.5% — prop_seg=69, seg1=70, seg2=20, sjw=10''; vcan Configure CAN showed no-bitrate message instead of dialog; can0 dialog opened pre-filled 500000/classic from actual state'
+  - id: TC_AdminGui_023_node_tick_fields
+    verdict: OK
+    notes: New Instance tick_ms prefilled '1', tick_us blank with sub-ms placeholder and note BOAT_NODE_TICK_US overrides BOAT_NODE_TICK_MS; Edit showed 1/blank; saved tick_us 250 and reopen showed 1/250; parsing BOAT_NODE_TICK_MS=5 line set tick_ms 5 and tick_us blank
+  - id: TC_AdminGui_024_adopt_external_gateway
+    verdict: OK
+    notes: Adopt on managed row showed only Managed=No can be adopted; simulated agent error surfaced 'Adopt failed' warning; real Adopt turned external row into managed adopted-<pid> keeping pid/port/running; Stop killed adopted pid; Start spawned new pid 3090695 managed running same config
+  - id: TC_Release_001_deb_install_and_contents
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1 and CHANGELOG [0.2.0] is unreleased
+  - id: TC_Release_002_rpm_install
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1
+  - id: TC_Release_003_tarball_on_old_distro
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1
+  - id: TC_Release_004_arm64_packages
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1 and no arm64 host
+  - id: TC_Release_005_container_image_multiarch
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1 and no Docker on this machine
+  - id: TC_Release_006_out_of_tree_plugin_builds_against_package
+    verdict: NOT_TESTED
+    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1
+  - id: TC_Release_007_version_consistency
+    verdict: NOT_TESTED
+    notes: No tagged v0.2.0 release/package to install; CHANGELOG marks [0.2.0] unreleased
