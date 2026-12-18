@@ -6,7 +6,8 @@
 Commands
 --------
 load <path>                    Load a PDU database file.
-var <varname> <MessageName>    Create a message variable from the database.
+var <varname> <MessageName>    Create a message variable from the database. Add the
+                               message's Bus if the name exists on several buses.
 <varname>.<Signal> = <value>   Set a signal's physical value.
 show <varname>                 Print all signal values for a variable.
 send <varname>                 Pack and transmit the message via the gateway.
@@ -42,7 +43,7 @@ import grpc
 
 from boat.client  import BoAtClient, resolve_address
 from boat.message import Message
-from boat.pdu_db  import PduDatabase
+from boat.pdu_db  import MessageLookupError, PduDatabase
 from boat.v1 import frame_pb2, pdu_pb2
 
 
@@ -214,17 +215,18 @@ class BoAtCli:
         print(f"Gateway set to {addr}")
 
     def _cmd_var(self, args: str) -> None:
-        parts = args.split(None, 1)
-        if len(parts) != 2:
-            print("Usage: var <varname> <MessageName>")
+        parts = args.split()
+        if len(parts) not in (2, 3):
+            print("Usage: var <varname> <MessageName> [<Bus>]")
             return
-        varname, msgname = parts
+        varname, msgname, *bus = parts
         if self._db is None:
             print("No database loaded. Use: load <path>")
             return
-        entry = self._db.by_name(msgname)
-        if entry is None:
-            print(f"Message '{msgname}' not found. Available: {self._db.names()}")
+        try:
+            entry = self._db.find(msgname, *bus)
+        except MessageLookupError as e:
+            print(f"Error: {e}")
             return
         self._vars[varname] = Message(entry)
         print(f"'{varname}' = {msgname}  (DbId={entry['DbId']}  "
@@ -254,9 +256,8 @@ class BoAtCli:
         if self._db is None:
             print("No database loaded.")
             return
-        for name in sorted(self._db.names()):
-            e = self._db.by_name(name)
-            print(f"  {e['DbId']:5d}  {e['BusType']:<8}  {name}")
+        for e in sorted(self._db.messages(), key=lambda e: (e["MessageName"], e["DbId"])):
+            print(f"  {e['DbId']:5d}  {e['BusType']:<8}  {e.get('Bus', ''):<20}  {e['MessageName']}")
 
     def _cmd_vars(self) -> None:
         if not self._vars:

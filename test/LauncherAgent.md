@@ -1,13 +1,20 @@
 # TestSet: LauncherAgent
 
-System-level tests for `ui/launcher_agent.py` — the per-host, multi-instance
-gateway lifecycle REST API underlying the planned admin tool. See
-`backlog/launcher_agent_backlog.md` for scope/known gaps and `AGENTS.md`'s
-"Launcher Agent" section for the API surface.
+System-level tests for `ui/launcher_agent.py`: a REST API that manages several gateways, nodes and
+test runs on one host. The Admin GUI uses it. See `AGENTS.md`, section "Launcher Agent", for the API.
 
-Common precondition: agent running (`python3 ui/launcher_agent.py`,
-default port 8090); `boat_gateway` built; at least one CAN interface
-(e.g. `vcan0`) available.
+Common precondition: no gateway running; agent started with its own state file, from the repository
+root: `BOAT_AGENT_STATE_FILE=/tmp/agent_state.json python3 ui/launcher_agent.py`
+
+In the terminal for the test steps, define two shortcuts:
+
+`A=http://localhost:8090/api`
+`post() { curl -s -w '  HTTP %{http_code}\n' -X POST -H 'content-type: application/json' "$A/$1" -d "$2"; }`
+
+`curl -s $A/instances | jq` lists everything the agent knows. `<id>` is the `id` from an answer.
+
+Cases 008, 011 and 012 look into a gateway process the agent did not start. They must also work with
+the binary that has the raw Ethernet capability (`setcap`).
 
 ---
 
@@ -19,13 +26,12 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. `POST /api/instances` with no `grpc_port` given, twice in a row
-2. Inspect the `grpc_port` field of each response
+1. `post instances '{"name":"a","can_ifaces":["vcan0"]}'`
+2. `post instances '{"name":"b","can_ifaces":["vcan0"]}'`
 
 **Expected:**
-- First instance gets the base port (50051 by default); second gets the
-  next free one (50052) — reserved by the first instance's *definition*,
-  not just while it's running
+- Step 1: `"grpc_port":50051`; step 2: `50052`. A defined instance reserves its port, also while it
+  is stopped
 
 ---
 
@@ -37,9 +43,9 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 - Two instances defined per TC_LauncherAgent_001, both referencing `vcan0`
 
 **TestSteps:**
-1. `POST /api/instances/{id}/start` for both
-2. `boat --host localhost:<port>` against each port independently
-3. `GET /api/instances/{id}/log` for both
+1. `post instances/<id>/start` for both
+2. `boat --host localhost:50051 frame list-ifaces`, then the same with port 50052
+3. `curl -s $A/instances/<id>/log` for both
 
 **Expected:**
 - Both start with distinct PIDs, both log `[Gateway] gRPC server listening
@@ -56,7 +62,7 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 - An instance already defined with `grpc_port: 50051` (running or not)
 
 **TestSteps:**
-1. `POST /api/instances` with `grpc_port: 50051` explicitly
+1. `post instances '{"name":"c","grpc_port":50051}'`
 
 **Expected:**
 - Rejected with HTTP 400 and a message naming the port conflict; the
@@ -72,8 +78,8 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 - A running instance
 
 **TestSteps:**
-1. `DELETE /api/instances/{id}` while it is running
-2. `POST /api/instances/{id}/stop`, then repeat the delete
+1. `curl -s -w '  HTTP %{http_code}\n' -X DELETE $A/instances/<id>`
+2. `post instances/<id>/stop`, then repeat step 1
 
 **Expected:**
 - Step 1 refused with HTTP 409 naming the instance as still running
@@ -89,7 +95,7 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. `GET /api/host/info`
+1. `curl -s $A/host/info | jq`
 
 **Expected:**
 - Returns the host's hostname, its system CAN/Ethernet interfaces
@@ -106,11 +112,9 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. Create an instance; `PUT /api/instances/{id}` while stopped with a
-   changed name, an added interface, and the *same* `grpc_port` it already
-   has
-2. `POST .../start`, then `PUT /api/instances/{id}` again with a different
-   name while it's running
+1. Change a stopped instance, but keep its port:
+   `curl -s -X PUT -H 'content-type: application/json' $A/instances/<id> -d '{"name":"b2","can_ifaces":["vcan0","vcan1"],"grpc_port":50052}'`
+2. `post instances/<id>/start`, then repeat step 1 with another name
 
 **Expected:**
 - Step 1 applies cleanly (same id, updated fields) -- submitting the
@@ -131,7 +135,7 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 **TestSteps:**
 1. Start the agent via a relative path that itself contains `..`, from a
    sibling directory: `cd admin_gui && python3 ../ui/launcher_agent.py`
-2. `GET /api/host/info`; inspect `gateway_bins`
+2. `curl -s $A/host/info | jq .gateway_bins`
 
 **Expected:**
 - Discovered gateway binary path is clean (`.../boat-platform/build/...`),
@@ -146,16 +150,17 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 **TestSets:** [LauncherAgent]
 
 **Preconditions:**
-- Agent running; a `boat_gateway` started **manually** (not via this
-  agent), e.g. `BOAT_CAN_INTERFACES=vcan0 BOAT_GRPC_PORT=50077
-  ./boat_gateway &`
+- Agent running
+- A gateway started by hand, from `boat-platform/`:
+  `BOAT_CAN_INTERFACES=vcan0 BOAT_GRPC_PORT=50077 BOAT_NODE_PLUGINS='build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan0"}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 
 **TestSteps:**
-1. `GET /api/instances`
-2. `POST /api/instances/external:<pid>/start`, `/delete`, and
-   `GET /api/instances/external:<pid>` (each should be refused)
-3. `GET /api/instances/external:<pid>/log`
-4. `POST /api/instances/external:<pid>/stop`
+1. `curl -s $A/instances | jq`
+2. `post instances/external:<pid>/start`
+   `curl -s -X DELETE $A/instances/external:<pid>`
+   `curl -s $A/instances/external:<pid>`
+3. `curl -s $A/instances/external:<pid>/log`
+4. `post instances/external:<pid>/stop`
 
 **Expected:**
 - Step 1 includes an entry with `id: "external:<pid>"`, `managed: false`,
@@ -163,7 +168,7 @@ default port 8090); `boat_gateway` built; at least one CAN interface
   (including per-plugin config) recovered from the process's own
   environment -- alongside any agent-managed instances (`managed: true`)
 - Step 2's three calls are each refused with HTTP 400 and a clear message
-  ("... isn't managed by this agent ... only Stop is supported")
+  ("... isn't managed by this agent ... only Stop and Adopt are supported")
 - Step 3 returns a fixed explanatory log entry instead of erroring
 - Step 4 actually terminates the process (`SIGTERM`); it no longer appears
   in a subsequent `GET /api/instances`
@@ -175,23 +180,24 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 **TestSets:** [LauncherAgent]
 
 **Preconditions:**
-- Common preconditions of this TestSet, plus at least one script under
-  `boat-platform/nodes/` and a running `boat_gateway`
+- Common preconditions of this TestSet (see top of file)
+- A gateway on `vcan0` with port 50051; `candump vcan0` running
 
 **TestSteps:**
-1. `GET /api/node-scripts`
-2. `POST /api/nodes` with a script, `target_host` pointing at the running
-   gateway, and `extra_args`; `POST .../start`
-3. `PUT`/`DELETE /api/nodes/<id>` while running (expect 409 each)
-4. `GET /api/nodes/<id>/log`
-5. `POST .../stop`; `PUT` while stopped (rename); `DELETE`
+1. `curl -s $A/node-scripts | jq -r '.scripts[].path'`
+2. With the path of `cyclic_can_sender.py` from step 1:
+   `post nodes '{"name":"n1","script_path":"<path>","target_host":"localhost:50051","extra_args":["--iface","vcan0","--can-id","0x345","--data","AB","--cycle-ms","200"]}'`
+   `post nodes/<id>/start`
+3. `curl -s -w '  HTTP %{http_code}\n' -X DELETE $A/nodes/<id>`
+4. `curl -s $A/nodes/<id>/log`
+5. `post nodes/<id>/stop`, then repeat step 3
 
 **Expected:**
-- Step 1 lists discovered scripts with name/path/docstring/interactive
-- Step 2's node genuinely functions (its BOAT_HOST-driven behavior is
-  observable on the target gateway's bus), not just "a process exists"
-- Step 3 both refused with `409` and a message naming the running node
-- Step 5's edit-while-stopped applies cleanly; delete then succeeds
+- Step 1: the four scripts in `boat-platform/nodes/`
+- Step 2: `345  [1]  AB` appears every 200 ms
+- Step 3: refused with HTTP 409, the node keeps running
+- Step 4: the node's output, for example `sending 0x345 on vcan0 every 200 ms`
+- Step 5: the frames stop, and the node is deleted
 
 ---
 
@@ -206,7 +212,8 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 1. `BOAT_AGENT_PORT=8095 python3 ui/launcher_agent.py`; `ss -ltn | grep 8095`
 2. Repeat with `BOAT_AGENT_BIND=` (set but empty)
 3. Repeat with `BOAT_AGENT_BIND=0.0.0.0`
-4. From another host, `curl http://<this-host>:8095/api/host/info` in each configuration
+4. In each configuration, use this computer's network address (`hostname -I`):
+   `curl http://<address>:8095/api/host/info`
 
 **Expected:**
 - Steps 1 and 2: listens on `127.0.0.1:8095` only -- an empty value means loopback, not every
@@ -221,14 +228,13 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 **TestSets:** [LauncherAgent]
 
 **Preconditions:**
-- A gateway started by hand (not by the agent), e.g. on port 50061 with vcan0 and plugins
-- Agent running on 8095
+- Agent running; a gateway started by hand as in TC_LauncherAgent_008
 
 **TestSteps:**
-1. `curl -s localhost:8095/api/instances` -- find the `external:<pid>` row
-2. `curl -s -X POST localhost:8095/api/instances/external:<pid>/adopt -H 'content-type: application/json' -d '{"name":"adopted-gw"}'`
-3. `curl -s localhost:8095/api/instances`
-4. Stop the adopted instance through the agent; then Start it
+1. `curl -s $A/instances | jq` -- find the `external:<pid>` row
+2. `post instances/external:<pid>/adopt '{"name":"adopted-gw"}'`
+3. `curl -s $A/instances | jq`
+4. `post instances/<id>/stop`, then `post instances/<id>/start`
 
 **Expected:**
 - Step 1: row with `"managed": false`, `"status": "running"`, the gateway's real port,
@@ -246,12 +252,13 @@ default port 8090); `boat_gateway` built; at least one CAN interface
 **TestSets:** [LauncherAgent]
 
 **Preconditions:**
-- Agent running with `BOAT_AGENT_STATE_FILE=/tmp/agent_state.json`
+- Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. `curl -s -X POST localhost:8095/api/instances -H 'content-type: application/json' -d '{"name":"persist-me","can_ifaces":["vcan0"],"grpc_port":50071}'`
-2. `ls -l /tmp/agent_state.json`; inspect its JSON
-3. Restart the agent with the same state file; `curl -s localhost:8095/api/instances`
+1. `post instances '{"name":"persist-me","can_ifaces":["vcan0"],"grpc_port":50071}'`
+2. `ls -l /tmp/agent_state.json; cat /tmp/agent_state.json`
+3. Start a gateway by hand as in TC_LauncherAgent_008. Restart the agent with the same state file,
+   then `curl -s $A/instances | jq`
 
 **Expected:**
 - Step 2: mode `-rw-------` (0600); contains `persist-me` with `status` absent (definitions

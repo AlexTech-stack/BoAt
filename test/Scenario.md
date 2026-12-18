@@ -73,10 +73,15 @@ Common precondition: gateway running.
 1. `boat scenario delete example_b`
 2. `boat scenario list`
 3. `boat sim create --scenario example_b`
+4. `boat scenario delete example_b; echo rc=$?`
+5. `boat scenario create --file test/fixtures/scenarios/example_b.json`, then restart the gateway from
+   the same folder and run `boat scenario list`
 
 **Expected:**
-- Scenario disappears from the list; creating a simulation from it now fails with a
-  clear error
+- Steps 1-3: the scenario disappears from the list; creating a simulation from it now fails with
+  `RPC error [NOT_FOUND]: scenario not found` (#123)
+- Step 4: the same error, `rc=1`
+- Step 5: `example_b` is still listed after the restart (#123)
 
 ---
 

@@ -42,7 +42,7 @@ def _msg_names_from_ctx(ctx, incomplete: str, bus_types=None) -> List[str]:
         db = PduDatabase(db_path)
         names = db.names()
         if bus_types:
-            names = [n for n in names if db.by_name(n).get("BusType") in bus_types]
+            names = [n for n in names if any(e.get("BusType") in bus_types for e in db.by_name(n))]
         return [n for n in names if n.startswith(incomplete)]
     except Exception:
         return []
@@ -56,6 +56,11 @@ def complete_msg_name(ctx, incomplete: str) -> List[str]:
 def complete_can_msg_name(ctx, incomplete: str) -> List[str]:
     """Complete CAN/CANFD message names from --db."""
     return _msg_names_from_ctx(ctx, incomplete, bus_types=("CAN", "CANFD"))
+
+
+def complete_eth_msg_name(ctx, incomplete: str) -> List[str]:
+    """Complete ETH (container) message names from --db."""
+    return _msg_names_from_ctx(ctx, incomplete, bus_types=("ETH",))
 
 
 def complete_pdu_msg_name(ctx, incomplete: str) -> List[str]:

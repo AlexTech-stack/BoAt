@@ -52,7 +52,7 @@ def test_pdu_editor_allows_load_inside_config(tmp_path, monkeypatch):
     db.write_text('{"schema_version": "1.0", "messages": [], "signal_routes": []}')
     monkeypatch.setattr(pdu, "_CONFIG_DIR", config)
 
-    assert pdu.api_db_load(str(db))["schema_version"] == "1.0"
+    assert pdu.api_db_load(str(db))["db"]["schema_version"] == "1.0"
 
 
 def test_pdu_editor_rejects_save_outside_config(tmp_path, monkeypatch):

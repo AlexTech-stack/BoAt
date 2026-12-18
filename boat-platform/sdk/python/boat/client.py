@@ -107,6 +107,14 @@ def _read_pem(path: Optional[str], env_name: str) -> Optional[bytes]:
     return data
 
 
+# gRPC waits up to two minutes between connection attempts by default, which would
+# leave clients disconnected long after a gateway restart.
+_RECONNECT_OPTIONS = [
+    ("grpc.initial_reconnect_backoff_ms", 500),
+    ("grpc.max_reconnect_backoff_ms", 2000),
+]
+
+
 def make_channel(address: Optional[str] = None,
                  tls: Optional[TlsConfig] = None) -> grpc.Channel:
     """Open a channel to a gateway, secure or not according to `tls`/the env.
@@ -122,9 +130,9 @@ def make_channel(address: Optional[str] = None,
     resolved_address = resolve_address(address)
     tls = tls if tls is not None else TlsConfig.from_env()
     if tls is None:
-        return grpc.insecure_channel(resolved_address)
+        return grpc.insecure_channel(resolved_address, options=_RECONNECT_OPTIONS)
     return grpc.secure_channel(resolved_address, tls.credentials(),
-                               options=tls.channel_options())
+                               options=[*(tls.channel_options() or []), *_RECONNECT_OPTIONS])
 
 
 def resolve_address(address: Optional[str] = None) -> str:

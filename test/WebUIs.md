@@ -70,10 +70,13 @@ via `./start_ui.sh`.
 1. In the Launcher, start the gateway with `vcan0` selected
 2. Observe the live log pane; run `boat frame list-ifaces`
 3. Stop the gateway from the Launcher
+4. Select `pdu_db_example.json` under "Import PDU DB" without clicking Import, then reload the page
 
 **Expected:**
 - Gateway starts, log lines stream into the UI, gRPC answers; stop terminates the
   process and the UI reflects the stopped state with exit code
+- Step 4: below the selection the Launcher says which interfaces Import would create. Neither the
+  selection nor the reload creates an interface (`ip -br link`), and `vcan0` is still assigned (#131)
 
 ---
 
@@ -86,11 +89,12 @@ via `./start_ui.sh`.
 
 **TestSteps:**
 1. Open the Dashboard (8080)
-2. `cansend vcan0 123#AABBCCDD`
+2. Send 10 single frames (paste as one line):
+   `for i in 0 1 2 3 4 5 6 7 8 9; do cansend vcan0 10$i#0$i; sleep 0.3; done`
 
 **Expected:**
-- The frame appears in the live CAN trace within ~1 s with correct ID/data; event
-  log and bus-signal panes update when corresponding traffic exists
+- All 10 frames (`0x100` to `0x109`) appear in the live CAN trace, each within ~1 s and with the
+  right data (#126)
 
 ---
 
@@ -99,17 +103,16 @@ via `./start_ui.sh`.
 **TestSets:** [WebUIs]
 
 **Preconditions:**
-- At least one non-interactive node script under `boat-platform/nodes/`
-  (`cyclic_can_sender.py` and `can_request_responder.py`, added specifically
-  to satisfy this precondition -- see `backlog/nodes_backlog.md`)
+- Common preconditions of this TestSet (see top of file); `candump vcan0` running
 
 **TestSteps:**
-1. Open Nodes (8081); start a node; observe its rolling log
-2. Stop the node
+1. Open Nodes (8081), open the log of `cyclic_can_sender` and click Start
+2. After a few seconds click Stop
 
 **Expected:**
-- Node subprocess starts (traffic/log visible), log streams into the UI, stop
-  terminates it and shows the exit code; interactive nodes are marked not runnable
+- Step 1: `0x300` appears once per second. While the node is running, its log shows `sending 0x300 on
+  vcan0 every 1000 ms`
+- Step 2: the frames stop; the log ends with `exited with code 0`
 
 ---
 
@@ -133,17 +136,29 @@ via `./start_ui.sh`.
 **TestSets:** [WebUIs], [PDU]
 
 **Preconditions:**
+- Gateway running with two interfaces: `BOAT_CAN_INTERFACES=vcan0,vcan1`; `candump vcan0` running
 - `systemtest_pdu_db_mixed_signals.json` loaded in the Commander (a working copy of
   `test/fixtures/pdu_db/pdu_db_mixed_signals.json`, created with
   `python3 test/fixtures/make_fixtures.py`)
 
 **TestSteps:**
-1. Select a message, set signal values in engineering units, send
-2. Decode the on-bus frame against the database definition
+1. Next to "Send on", select `— select —` for the bus `Test_CAN`, then send `MixedSignals` once (↻)
+2. Select `vcan0` for `Test_CAN` and reload the page
+3. Send `MixedSignals` once
+4. Expand `MixedSignals` (▸) and apply MotorSpeed = 40000
+5. Tick `MixedSignals`, click "Start Selected", and stop the gateway after a few seconds. Start it
+   again after 5 s
 
 **Expected:**
-- Signal packing (start bit, length, byte order, factor/offset) matches the database
-  — same packing rules as TC_PDU_006
+- Step 1: nothing is sent; a red text says that no interface is assigned and lists the gateway's
+  interfaces (#124)
+- Step 2: `vcan0` is still selected after the reload
+- Step 3: `321  [8]  00 00 64 00 00 00 00 00`
+- Step 4: the value is rejected; the message says that 0 to 32767.5 rpm is possible
+- Step 5: `0x321` appears every ~100 ms. While the gateway is down, a red text names the message and
+  the error; afterwards the message is sent again by itself
+
+Note: TC_PDU_006 checks the signal packing.
 
 ---
 
@@ -159,8 +174,10 @@ via `./start_ui.sh`.
 2. Run any CLI command (e.g. `boat frame list-ifaces`)
 
 **Expected:**
-- The inspector shows the RPC (method name, caller ip:port, lifecycle events,
-  message sizes, duration, status code) in near-real time
+- Without changing a filter, the inspector shows a `CALL_END` row for `FrameService/ListInterfaces`
+  with caller ip:port, duration and status (#127)
+- Switching on `CALL_START`, `MSG_RECV` and `MSG_SEND` adds the other events with the message sizes.
+  A button is coloured exactly when its events are shown
 
 ---
 
@@ -237,16 +254,19 @@ Note: the CAN-TP node and the error cases are covered by TC_WebUIs_015 to TC_Web
 **TestSteps:**
 1. `./start_ui.sh` and `./start_tools.sh`; `ss -ltn` for ports 8080-8089
 2. Restart one service with its bind override, e.g. `BOAT_DASH_BIND=0.0.0.0 python3 ui/dashboard.py`
-3. Request a path outside the allowed roots, e.g. `../../etc/passwd` and `/etc/passwd`, in:
-   the PDU Editor's load and save, the Trace Editor's load/save/export, a launcher or commander
-   PDU-database import, and a Recorder download (also try a sibling such as `traces_evil/x`)
+3. Ask for a file outside the allowed folders:
+   `curl 'localhost:8087/api/db/load?path=/etc/passwd'` (PDU Editor)
+   `curl 'localhost:8089/api/trace/load?path=/etc/passwd'` (Trace Editor)
+   `curl -X POST 'localhost:8086/api/pdu/import?filename=../../etc/passwd'` (Launcher)
+   `curl -X POST 'localhost:8082/api/pdu/import?filename=../../etc/passwd'` (Commander)
+   `curl 'localhost:8083/api/files/..%2F..%2Fetc%2Fpasswd'` (Recorder)
 
 **Expected:**
 - Step 1: every service listens on `127.0.0.1` only (#96)
 - Step 2: that service listens on `0.0.0.0`; the others stay on loopback
-- Step 3: each is rejected with a 4xx and a readable message; nothing outside the config or
-  trace root is read or written. (The Trace and Eth Analyzers are not confined -- they only
-  read, and only files with a trace suffix; they rely on the loopback bind.)
+- Step 3: four times `Path must be inside ...`, from the Recorder `Not Found`; never the content of the
+  file. (For a relative path the two editors ignore the folders and stay in their own one. The
+  analyzers are not limited to a folder, but only read files with a trace suffix.)
 
 ---
 
@@ -255,19 +275,24 @@ Note: the CAN-TP node and the error cases are covered by TC_WebUIs_015 to TC_Web
 **TestSets:** [WebUIs]
 
 **Preconditions:**
-- Gateway with vcan0; dashboard running
+- Gateway running with a tiny receive buffer, so that it loses frames under load (from
+  `boat-platform/`):
+  `BOAT_CAN_RCVBUF=2048 BOAT_CAN_INTERFACES=vcan0 ./build/debug/src/gateway/grpc_gateway/boat_gateway`
+- Dashboard running
 
 **TestSteps:**
 1. Open the dashboard; find the metrics panel
-2. Run `cangen vcan0 -g 1 -n 2000` (or a replay) and watch the panel
-3. Stop the gateway briefly and start it again
+2. Run `cangen vcan0 -g 0 -n 300000 -L 8` and watch the panel
+3. Stop the gateway, wait 5 s and start it again
 
 **Expected:**
-- Step 1: the latest value per series from `MetricsService.StreamMetrics` -- `can.vcan0.*`,
-  `grpc.*.dropped`, `event_bus.dropped`, `event_store.dropped`/`write_errors` -- with the CAN
-  series highlighted (#28)
-- Any non-zero drop counter is visibly highlighted
-- Step 3: the panel reconnects without a page reload
+- Step 1: the latest value per series from `MetricsService.StreamMetrics`: `can.vcan0.*`,
+  `grpc.*.dropped`, `event_bus.dropped`, `event_store.dropped`/`write_errors`. The CAN series have a
+  `CAN` badge, all counters are 0, `can.vcan0.bus_state` is `n/a` (vcan has no state), and "Sim
+  tick" is `–` because no simulation is running (#28, #128)
+- Step 2: `can.vcan0.rx_dropped` rises; its whole row is red and at the top of the list (#128)
+- Step 3: while the gateway is down, the values are greyed out and marked as old. Afterwards the
+  panel reconnects without a page reload, and the counters start at 0 again
 
 ---
 

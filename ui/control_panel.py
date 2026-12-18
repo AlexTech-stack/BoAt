@@ -76,6 +76,9 @@ class NodeInfo:
         env = os.environ.copy()
         paths = [str(_SDK_PATH)] + env.get("PYTHONPATH", "").split(":")
         env["PYTHONPATH"] = ":".join(p for p in paths if p)
+        # Python buffers output to a pipe in blocks; without this the log
+        # stays empty until the node stops (#140).
+        env["PYTHONUNBUFFERED"] = "1"
         cmd = [sys.executable, str(self.path), "--address", gateway]
         self.exit_code = None
         self.process = subprocess.Popen(

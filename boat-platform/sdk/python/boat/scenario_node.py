@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import Union
 
+import grpc
+
 from boat.client import BoAtClient
 from boat.v1 import common_pb2, scenario_pb2
 
@@ -88,10 +90,15 @@ class ScenarioNode:
         )
 
     def delete(self, scenario_id: str) -> bool:
-        """Delete a scenario, returning whether the gateway deleted it."""
-        return bool(self._client.scenario.DeleteScenario(
-            scenario_pb2.DeleteScenarioRequest(scenario_id=scenario_id)
-        ).deleted)
+        """Delete a scenario; returns False if the gateway does not know it."""
+        try:
+            return bool(self._client.scenario.DeleteScenario(
+                scenario_pb2.DeleteScenarioRequest(scenario_id=scenario_id)
+            ).deleted)
+        except grpc.RpcError as error:
+            if error.code() == grpc.StatusCode.NOT_FOUND:
+                return False
+            raise
 
     def close(self) -> None:
         if self._owns_client:

@@ -89,7 +89,9 @@ class ScenarioServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def DeleteScenario(self, request, context):
-        """Missing associated documentation comment in .proto file."""
+        """NOT_FOUND for an unknown id. A simulation that was already created from the
+        scenario keeps its own copy. 
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')

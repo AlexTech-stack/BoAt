@@ -72,7 +72,7 @@ Windows-port scaffolding or docs that imply one.
   - `config/` — PDU database JSON files
   - `demo/` — Demo node scripts (not web UI; scenario-specific, e.g. `cyclic_sender_node.py`'s CAN-ID start/stop trigger)
   - `nodes/` — General-purpose node scripts, discoverable/runnable two ways: `ui/control_panel.py`'s "Nodes" web UI (any `.py` file not prefixed `_`, auto-listed with its module docstring's first line), and `ui/launcher_agent.py`/`admin_gui`'s Nodes tab (same discovery, but as a tracked, multi-node, multi-host registry -- see "Launcher Agent"/"Admin GUI" below). Each script accepts `--address` (default `None`, so `BOAT_HOST` decides when omitted) and its own behavior flags -- see `cyclic_can_sender.py` (configurable periodic CAN(FD) frame) and `can_request_responder.py` (replies to one CAN ID with a fixed response) for the raw-CAN pattern, or `pdu_cyclic_publisher.py`/`can_tp_trigger_sender.py` for the equivalent pattern **through a plugin** (`pdu_router`/`can_tp` respectively) instead of the gateway's core FrameSink -- see "Plugin-based node scripts" below. `control_panel.py` always passes `--address <its gateway field>` explicitly; `launcher_agent.py` sets `BOAT_HOST` in the spawned process's env instead -- both work since `--address` defaults to `None`.
-- **`ui/`** — 8 standalone FastAPI/uvicorn web services requiring a running gateway (launcher:8086, dashboard:8080, commander:8082, control_panel:8081, recorder:8083, debug:8084, system_dashboard:8081, launcher_agent:8090). `start_ui.sh` launches only 5 of them — see "UI services" below. Every port has a `BOAT_*_PORT` env override; note `control_panel` and `system_dashboard` share 8081 by default, as do `launcher_agent` and `tools/eth_trace_analyzer.py` on 8090. The dashboard also streams `MetricsService` into a live metrics panel. Every `ui/`/`tools/` web service binds `127.0.0.1` by default; each has a `BOAT_*_BIND` override, and a routable address is an explicit opt-in. The PDU/trace editing endpoints are confined to their config/traces roots.
+- **`ui/`** — 8 standalone FastAPI/uvicorn web services requiring a running gateway (launcher:8086, dashboard:8080, commander:8082, control_panel:8081, recorder:8083, debug:8084, system_dashboard:8081, launcher_agent:8090). `start_ui.sh` launches only 5 of them — see "UI services" below. Every port has a `BOAT_*_PORT` env override; note `control_panel` and `system_dashboard` share 8081 by default, as do `launcher_agent` and `tools/eth_trace_analyzer.py` on 8090. The dashboard also streams `MetricsService` into a live metrics panel. Every `ui/`/`tools/` web service binds `127.0.0.1` by default; each has a `BOAT_*_BIND` override, and a routable address is an explicit opt-in. The PDU/trace editing endpoints are confined to their config/traces roots; `BOAT_CMD_PDU_DIRS` (separated like `PATH`) replaces the Commander's database folder.
 - **`tools/`** — 4 standalone web tools started by `start_tools.sh` (pdu_editor:8087, trace_analyzer:8088, trace_editor:8089, eth_trace_analyzer:8090), plus the plain scripts `dbc2boatjson.py` (DBC → PDU-database JSON) and `test_vw_mlb_replay.py`
 - **`tools/dbc/`** — on-demand fetch of comma.ai's opendbc DBC files (`fetch_opendbc.sh`, download-only; the fetched files and any derived JSON are gitignored and must not be committed — see `tools/dbc/README.md`)
 - **`admin_gui/`** — PySide6 desktop client for one or more launcher agents (repo root, **not** under `boat-platform/`) — see "Admin GUI" below
@@ -489,7 +489,14 @@ with itself.
 it also scans `/proc` for any other `boat_gateway` process on the host
 (started by hand, by a script, or by a now-exited earlier agent) and
 recovers its config from `/proc/<pid>/environ`, the same `BOAT_*` vars this
-agent itself sets. Those entries get `"id": "external:<pid>"`,
+agent itself sets. With `cap_net_raw` on the binary that only works because
+`MakeReadableForOwnUser()` in `main.cpp` drops the capability on the **main
+thread** after startup (#136; the kernel compares the reader's capabilities with
+that thread's), so never open raw sockets or start threads from there after that
+call. A gateway that is still unreadable (another user's, or an older build) is
+listed with `grpc_port: null` and a `config_error`, and adopting it returns 409.
+Relative plugin paths are resolved against the gateway's own folder
+(`/proc/<pid>/cwd`), because the agent restarts an adopted gateway from its own. Those entries get `"id": "external:<pid>"`,
 `"managed": false` (vs. `true` for agent-created ones), and can be stopped
 (`POST .../external:<pid>/stop`, a plain `SIGTERM` by pid) or **adopted**
 (`POST .../external:<pid>/adopt`, optional `{"name": ...}`), which creates a
@@ -577,7 +584,9 @@ selected external row (confirmation, then the agent takes ownership without
 restarting the process), a log viewer and an
 **equivalent command line** panel (the `BOAT_*=... ./boat_gateway` form
 of whatever instance is selected, with a Copy button -- for pasting into
-a script) for the selected instance. The New/Edit Instance dialog has
+a script) for the selected instance. The line is shell-quoted, and **From
+command line** reads shell quoting as well as the unquoted form shown before
+v0.2.0 (`admin_gui/command_line.py`, Qt-free, tested in `ui/tests`). The New/Edit Instance dialog has
 dedicated **Node tick (ms)**/**Node tick (µs)** fields (`BOAT_NODE_TICK_MS`/
 `_US` -- the gateway's own compiled-in default is 1ms, which **Node tick
 (ms)** starts pre-filled with; a note under both fields states `_US`
@@ -1061,6 +1070,10 @@ plugin load can never leave a "running" simulation with no scheduler. Starting a
 resumes it without rebuilding the runtime. Scenario plugins subscribe through the unified
 `SubscribeFrame` paths, preserving `iface`, `SELF_SENT` and Ethernet IP metadata (issue #70),
 rather than rebuilding frames from the raw CAN/Ethernet callbacks.
+
+**Gateway shutdown (#133).** SIGINT/SIGTERM first stops the tick authority and the simulation scheduler, so nothing periodic reaches the bus any more; then running RPCs get 2 s (`kShutdownGrace` in `main.cpp`) before gRPC cancels them, and only then are registries and plugins torn down. Keep the total below the 5 s after which the Launcher and the test harness send SIGKILL. A second Ctrl+C exits at once. The streaming CLI commands read through `boat_cli/stream.py`, which reconnects for `--reconnect-timeout` seconds (default 60) after a lost connection, but not if the gateway was never reachable.
+
+**Scenarios live only in `boat_config.db`** (gateway CWD), read by both `ScenarioService` and `SimulationService`. Don't add an in-memory copy: that is how a deleted scenario could still be simulated (#123).
 
 **The scenario's seed is the run's seed.** `ScenarioDef.seed` is applied with
 `DeterminismEngine::SetSeed()` at `StartSimulation` and restored by `ResetSimulation`, so

@@ -40,6 +40,7 @@ Quick example::
 from __future__ import annotations
 
 from collections import namedtuple
+import contextlib
 import ipaddress
 import struct
 import time
@@ -332,11 +333,10 @@ class TraceReplayer:
         """
         from boat.v1 import frame_pb2
 
-        reader = self._open_reader(path)
         result = bytearray()
 
-        with reader:
-            for msg in reader:
+        with contextlib.closing(self._read_messages(path)) as messages:
+            for msg in messages:
                 is_eth = hasattr(msg, "ethertype")
                 if is_eth:
                     if self.ethertype_filter and msg.ethertype not in self.ethertype_filter:
@@ -971,6 +971,21 @@ class TraceReplayer:
             "Supported: .pcap, .pcapng, .asc, .blf"
         )
 
+    def _read_messages(self, path: Path):
+        """Yield the messages of *path*.
+
+        A damaged file can fail on opening or at any message, and each reader
+        raises its own exception types. Callers get TraceReplayError for all
+        of them, so the CLI can print one line instead of a traceback (#138).
+        """
+        try:
+            with self._open_reader(path) as reader:
+                yield from reader
+        except TraceReplayError:
+            raise
+        except Exception as e:
+            raise TraceReplayError(f"Cannot read trace file '{path}': {e}") from e
+
     def _replay_once(self, stub, path: Path, initial_offset_sec: float = 0.0) -> tuple[int, float | None]:
         """Stream one pass through *path*.
 
@@ -989,13 +1004,8 @@ class TraceReplayer:
         prev_trace_ts: Optional[float] = None
         prev_wall_ts:  Optional[float] = None
 
-        try:
-            reader = self._open_reader(path)
-        except Exception as e:
-            raise TraceReplayError(f"Cannot open trace file '{path}': {e}") from e
-
-        with reader:
-            for msg in reader:
+        with contextlib.closing(self._read_messages(path)) as messages:
+            for msg in messages:
                 # ── filters ───────────────────────────────────────────────────
                 if hasattr(msg, "ethertype"):
                     # A .pcapng source may carry Ethernet records alongside

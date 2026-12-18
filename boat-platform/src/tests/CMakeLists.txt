@@ -162,7 +162,8 @@ if(TARGET can_tp)
   target_compile_definitions(boat_integration_gateway PRIVATE
     CAN_TP_SO="$<TARGET_FILE:can_tp>")
 endif()
-boat_discover_tests(boat_integration_gateway)
+# The scenario tests share boat_config.db in the working directory.
+boat_discover_tests(boat_integration_gateway RESOURCE_LOCK boat_config_db)
 
 add_executable(boat_integration_ipc_control_transport integration/test_ipc_control_transport.cpp)
 target_include_directories(boat_integration_ipc_control_transport PRIVATE ${CMAKE_SOURCE_DIR}/src ${BOAT_PROTO_GENERATED_DIR})
@@ -295,6 +296,7 @@ target_compile_definitions(boat_unit_plugin_crash_attribution PRIVATE
 boat_discover_tests(boat_unit_plugin_crash_attribution)
 
 add_executable(boat_integration_plugin_crash integration/test_plugin_crash.cpp)
+target_include_directories(boat_integration_plugin_crash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(boat_integration_plugin_crash PRIVATE Catch2::Catch2WithMain)
 add_dependencies(boat_integration_plugin_crash crash_plugin boat_crash_host)
 target_compile_definitions(boat_integration_plugin_crash PRIVATE
@@ -306,6 +308,18 @@ if(TARGET boat_gateway)
     BOAT_GATEWAY_BIN="$<TARGET_FILE:boat_gateway>")
 endif()
 boat_discover_tests(boat_integration_plugin_crash)
+
+if(TARGET boat_gateway)
+  add_executable(boat_integration_gateway_shutdown integration/test_gateway_shutdown.cpp)
+  target_include_directories(boat_integration_gateway_shutdown PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR} ${BOAT_PROTO_GENERATED_DIR})
+  target_link_libraries(boat_integration_gateway_shutdown PRIVATE
+    boat_proto_generated grpc++ protobuf::libprotobuf Catch2::Catch2WithMain)
+  add_dependencies(boat_integration_gateway_shutdown boat_gateway)
+  target_compile_definitions(boat_integration_gateway_shutdown PRIVATE
+    BOAT_GATEWAY_BIN="$<TARGET_FILE:boat_gateway>")
+  boat_discover_tests(boat_integration_gateway_shutdown)
+endif()
 
 add_executable(boat_unit_tick_authority unit/test_tick_authority.cpp)
 target_include_directories(boat_unit_tick_authority PRIVATE ${CMAKE_SOURCE_DIR}/src/hil)

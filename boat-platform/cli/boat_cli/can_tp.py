@@ -13,6 +13,7 @@ import typer
 from boat.v1 import can_tp_pb2
 
 from .output import print_error, print_table
+from .stream import DEFAULT_RECONNECT_TIMEOUT, ReconnectTimeout, follow
 
 can_tp_app = typer.Typer(help="CAN Transport Protocol (ISO 15765-2) commands.")
 
@@ -241,6 +242,7 @@ def can_tp_subscribe(
     iface: Annotated[str, typer.Option("--iface", help="Scope to one loaded CanTp instance. "
                      "Omit to stream across every loaded instance.")] = "",
     count: Annotated[int, typer.Option("--count", help="Stop after N events (0 = unlimited).")] = 0,
+    reconnect_timeout: Annotated[float, ReconnectTimeout] = DEFAULT_RECONNECT_TIMEOUT,
 ) -> None:
     """Stream decoded RX payloads (completed Single Frames, or fully
     reassembled multi-frame transfers) from configured CanTp sessions.
@@ -251,8 +253,8 @@ def can_tp_subscribe(
       boat can-tp subscribe --nsdu-id 0x7E0     # just one session
     """
     resolved_ids = [int(i, 0) for i in (nsdu_ids or [])]
-    stream = ctx.obj["client"].can_tp.Subscribe(
-        can_tp_pb2.SubscribeRequest(nsdu_ids=resolved_ids, iface=iface))
+    request = can_tp_pb2.SubscribeRequest(nsdu_ids=resolved_ids, iface=iface)
+    stream = follow(ctx, lambda: ctx.obj["client"].can_tp.Subscribe(request), reconnect_timeout)
 
     received = 0
     try:
@@ -267,8 +269,6 @@ def can_tp_subscribe(
                 break
     except grpc.RpcError as ex:
         _rpc_error(ex)
-    finally:
-        stream.cancel()
 
 
 @can_tp_app.command("subscribe-errors")
@@ -279,6 +279,7 @@ def can_tp_subscribe_errors(
     iface: Annotated[str, typer.Option("--iface", help="Scope to one loaded CanTp instance. "
                      "Omit to stream across every loaded instance.")] = "",
     count: Annotated[int, typer.Option("--count", help="Stop after N events (0 = unlimited).")] = 0,
+    reconnect_timeout: Annotated[float, ReconnectTimeout] = DEFAULT_RECONNECT_TIMEOUT,
 ) -> None:
     """Stream N_Result error/abort events (ISO 15765-2's detectable subset:
     N_Bs/N_Cr timeout, wrong CF sequence number, buffer overflow) from
@@ -294,8 +295,8 @@ def can_tp_subscribe_errors(
       boat can-tp subscribe-errors --nsdu-id 0x7E0 # just one session
     """
     resolved_ids = [int(i, 0) for i in (nsdu_ids or [])]
-    stream = ctx.obj["client"].can_tp.SubscribeErrors(
-        can_tp_pb2.SubscribeRequest(nsdu_ids=resolved_ids, iface=iface))
+    request = can_tp_pb2.SubscribeRequest(nsdu_ids=resolved_ids, iface=iface)
+    stream = follow(ctx, lambda: ctx.obj["client"].can_tp.SubscribeErrors(request), reconnect_timeout)
 
     received = 0
     try:
@@ -311,8 +312,6 @@ def can_tp_subscribe_errors(
                 break
     except grpc.RpcError as ex:
         _rpc_error(ex)
-    finally:
-        stream.cancel()
 
 
 @can_tp_app.command("list-sessions")

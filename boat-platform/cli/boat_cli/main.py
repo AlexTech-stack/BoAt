@@ -10,7 +10,7 @@ import grpc
 import typer
 from typer.core import TyperGroup
 
-from boat.client import BoAtClient
+from boat.client import BoAtClient, TlsConfigError
 
 DEFAULT_HOST = os.environ.get("BOAT_HOST", "localhost:50051")
 
@@ -75,4 +75,9 @@ def main(
     host: str = typer.Option(DEFAULT_HOST, "--host", help="host:port of the boat_gateway to connect to. Defaults to the BOAT_HOST env var, then localhost:50051."),
     json_mode: bool = typer.Option(False, "--json", help="Print command output as JSON instead of a formatted table."),
 ) -> None:
-    ctx.obj = {"host": host, "json_mode": json_mode, "client": BoAtClient(address=host)}
+    try:
+        client = BoAtClient(address=host)
+    except TlsConfigError as exc:
+        print_error(str(exc))
+        raise typer.Exit(code=1)
+    ctx.obj = {"host": host, "json_mode": json_mode, "client": client}

@@ -4,8 +4,9 @@ System-level tests for `admin_gui/` — the PySide6 desktop client for one or
 more `ui/launcher_agent.py` instances. See `backlog/launcher_agent_backlog.md`
 for status/known gaps and `admin_gui/README.md` for usage.
 
-Common precondition: `pip install -r admin_gui/requirements.txt`; at least
-one `ui/launcher_agent.py` reachable.
+Common precondition (from the repository root):
+`pip install -r admin_gui/requirements.txt`, the agent running with `python3 ui/launcher_agent.py`, and
+the GUI started with `python3 admin_gui/main.py`. The agent's URL is `localhost:8090`.
 
 ---
 
@@ -17,9 +18,9 @@ one `ui/launcher_agent.py` reachable.
 - Common preconditions of this TestSet (see top of file)
 
 **TestSteps:**
-1. Launch `python3 admin_gui/main.py`
-2. **Add Host** with a reachable agent's name/URL
-3. Observe the host list dot and the instance table over a few poll cycles
+1. **+ Add Host**: name `local`, URL `localhost:8090`
+2. **+ Add Host**: name `dead`, URL `localhost:8099` (nothing listens there)
+3. Wait a few seconds, then remove `dead`
 
 **Expected:**
 - Host list shows a filled dot (●) once the agent responds; the instance
@@ -73,8 +74,9 @@ one `ui/launcher_agent.py` reachable.
 **TestSets:** [AdminGui]
 
 **Preconditions:**
-- Two reachable agents on different hosts (or two agent processes on
-  different ports on one host), each with at least one instance defined
+- Two reachable agents, each with at least one instance defined. Without a second computer, start a
+  second agent: `BOAT_AGENT_PORT=8096 BOAT_AGENT_STATE_FILE=/tmp/agent2.json python3 ui/launcher_agent.py`
+  (each agent then also lists the other one's running gateways as `Managed: No`)
 - Since v0.2.0 an agent binds `127.0.0.1` by default: an agent on **another**
   host must be started with `BOAT_AGENT_BIND=0.0.0.0` (or its LAN address), or
   the GUI cannot reach it. Two agents on one host work without it.
@@ -128,7 +130,7 @@ one `ui/launcher_agent.py` reachable.
    config field, click **+ Add**; pick another plugin with no config,
    click **+ Add**
 5. Try adding a plugin with invalid JSON in the config field
-6. Submit and inspect `result_payload()` / the created instance
+6. Submit and look at the new row
 
 **Expected:**
 - Combos are pre-populated from that host's real `GET /api/host/info`
@@ -138,8 +140,7 @@ one `ui/launcher_agent.py` reachable.
 - Both plugin entries store correctly as structured `{path, config}` --
   the one with a config carries it, the one without gets `{}`
 - Invalid JSON is rejected with a warning dialog and adds nothing
-- `result_payload()`'s `can_ifaces`/`node_plugins` match exactly what was
-  added via the pickers
+- The new row shows exactly the interfaces and plugins that were added
 
 ---
 
@@ -178,15 +179,13 @@ one `ui/launcher_agent.py` reachable.
 
 **TestSteps:**
 1. Select the instance; read the "Equivalent command line" field
-2. Click **Copy**; paste elsewhere to confirm clipboard content
+2. Click **Copy**, paste it into a terminal and run it; then `boat --host localhost:<port> config show`
 3. Edit the instance (e.g. add an interface); reselect/observe the panel
 
 **Expected:**
-- Shown command line matches the
-  `BOAT_CAN_INTERFACES=... BOAT_NODE_PLUGINS=<path>?<json> ... <gateway_bin>`
-  form documented in `README.md`/`AGENTS.md`, using this instance's actual
-  `can_ifaces`/`eth_ifaces`/`node_plugins`/`grpc_port`/`gateway_bin`
-- Copy places exactly that text on the clipboard
+- The command line contains this instance's interfaces, port, plugins and gateway binary
+- Pasted into a terminal, it starts the same gateway: `boat config show` lists the plugin config as
+  valid JSON, for example `{"iface":"vcan0"}`. The shell must not remove its quotes
 - Panel updates to reflect the edited config without needing to reselect
 
 ---
@@ -199,9 +198,8 @@ one `ui/launcher_agent.py` reachable.
 - New Instance dialog open
 
 **TestSteps:**
-1. Paste a full `BOAT_CAN_INTERFACES=... BOAT_NODE_PLUGINS=...
-   ./boat_gateway` line (two interfaces, a port, two plugins -- one with a
-   config, one without) into **From command line**, click **Parse && Fill**
+1. Paste this line into **From command line** and click **Parse & Fill**:
+   `BOAT_CAN_INTERFACES=vcan0,vcan1 BOAT_GRPC_PORT=50066 BOAT_NODE_PLUGINS='build/debug/src/plugins/pdu_router/pdu_router.so,build/debug/src/plugins/can_tp/can_tp.so?{"iface":"vcan1"}' ./build/debug/src/gateway/grpc_gateway/boat_gateway`
 2. Submit; inspect the created instance
 
 **Expected:**
@@ -245,21 +243,15 @@ one `ui/launcher_agent.py` reachable.
 - Two rows in the table, e.g. one agent-managed (A) and one external (B)
 
 **TestSteps:**
-1. Select B (a real click, i.e. `table.selectRow()` with signals live)
-2. Cause B to disappear from the next snapshot (stop it, or otherwise have
-   it drop out) without changing the table selection in between
-3. Trigger a table rebuild (next poll cycle); inspect `_selected` and
-   `table.selectedItems()`
-4. Click the remaining row (A); check `_selected`, then trigger an action
-   (e.g. Stop) and confirm it targets A's real id
+1. Select B
+2. Stop B in its own terminal with Ctrl+C and wait until its row disappears
+3. Without selecting anything, click **Stop**
+4. Select A and click **Stop**
 
 **Expected:**
-- After step 3: `_selected` is `None` and no row is shown visually
-  selected -- a vanished selection must never silently persist as a stale
-  id, and the UI must not show a row highlighted that doesn't correspond
-  to a tracked selection
-- After step 4: `_selected` matches A's actual id, and any action reads
-  that real id -- never B's
+- Step 2: no row is selected any more
+- Step 3: "Select an instance in the table first."; A keeps running
+- Step 4: A stops
 
 ---
 
@@ -271,7 +263,7 @@ one `ui/launcher_agent.py` reachable.
 - Two agent-managed instances running (one with a plugin config, an eth
   interface, and an explicit gRPC port) plus one externally-started
   process on the same host; one node defined, targeting one of the
-  instances; one test run defined (see the 2026-08-18 update below)
+  instances; one test run defined
 
 **TestSteps:**
 1. **Save Session…** to a file; inspect its contents
@@ -290,10 +282,8 @@ one `ui/launcher_agent.py` reachable.
   the external process is absent
 - Step 3/4: the host is added, and both instances plus the node and the
   test run are defined again with fields matching the saved definitions
-  exactly, under **new** ids -- but left **stopped** (unlike
-  `docker-compose up`, Load Session does not start anything automatically
-  -- confirmed per user request after the first pass of this feature
-  auto-started them)
+  exactly, under **new** ids, and
+  **stopped**: Load Session does not start anything
 
 ---
 
@@ -337,17 +327,16 @@ one `ui/launcher_agent.py` reachable.
 
 **TestSteps:**
 1. Open **New Node…**; inspect the **Target gateway** dropdown
-2. Pick a gateway from the dropdown; submit and inspect the payload
-3. Type a bare port number into the same field; submit and inspect
-4. Type a full `host:port`; submit and inspect
+2. Pick a gateway from the dropdown and submit; look at **Target Host** in the new row
+3. Create another node and type only `50052` into the same field
+4. Create another node and type `somehost:1234`
 5. Paste a `BOAT_HOST=... python3 <script> <args>` line into **From
-   command line**, click **Parse && Fill**; submit and inspect
+   command line**, click **Parse & Fill**; submit and inspect
 
 **Expected:**
 - Step 1: dropdown lists both instances as `<name> — localhost:<port>
   (<status>)`
-- Step 2: payload's `target_host` is the plain `localhost:<port>`, not the
-  display label
+- Step 2: **Target Host** is `localhost:<port>`, not the text from the dropdown
 - Step 3: normalizes to `localhost:<port>`
 - Step 4: passed through unchanged (not mistaken for a bare port)
 - Step 5: Target gateway/Script/Extra args all populated correctly from
@@ -361,15 +350,14 @@ one `ui/launcher_agent.py` reachable.
 
 **Preconditions:**
 - Two configured hosts (agents), each addressed by a genuinely distinct,
-  non-"localhost" string (real hostname/IP -- addressing one as
-  `localhost:<port>` would create a degenerate case, see Result), each
+  non-"localhost" string (hostname or IP address; the agents need `BOAT_AGENT_BIND=0.0.0.0`), each
   with a running gateway instance
 
 **TestSteps:**
 1. Open **New Node…** with Host set to the first agent; inspect the
    Target gateway dropdown
 2. Switch Host to the second agent; inspect the dropdown again
-3. Pick the cross-host entry; inspect `result_payload()`
+3. Pick the cross-host entry, submit, and look at **Target Host** in the new row
 
 **Expected:**
 - Step 1: first agent's own gateway appears untagged, resolving to
@@ -377,7 +365,7 @@ one `ui/launcher_agent.py` reachable.
   resolving to that agent's own real address (not `localhost`)
 - Step 2: roles flip -- now the second agent's gateway is the untagged
   `localhost` entry, the first agent's is the tagged cross-host one
-- Step 3: `target_host` in the payload is the real cross-host address
+- Step 3: **Target Host** is the real address of the other host
 
 ---
 
@@ -393,8 +381,7 @@ one `ui/launcher_agent.py` reachable.
 **TestSteps:**
 1. Open **New Node…**; select `cyclic_can_sender` in Script; inspect the
    **Script arguments** group
-2. Fill some of the per-argument fields and check `--fd`; inspect
-   `result_payload()["extra_args"]`
+2. Fill some of the per-argument fields, check `--fd`, submit, and look at **Extra Args** in the new row
 3. Create a node with `extra_args` mixing recognized flags (`--iface`,
    `--cycle-ms`, `--fd`) and one flag not in the script's schema
    (`--not-a-real-flag xyz`); reopen it via **Edit…**
@@ -406,7 +393,7 @@ one `ui/launcher_agent.py` reachable.
   the Target gateway field). Text fields show `e.g. <default>` as a
   placeholder, falling back to the argument's help text when its default
   is empty (`--data`); `--fd`/`--brs` render as checkboxes
-- Step 2: filled/checked fields appear in `extra_args` as `--flag value`
+- Step 2: filled/checked fields appear as `--flag value`
   / bare `--flag` pairs, ahead of whatever's in the flat Extra args field
 - Step 3: `--iface`/`--cycle-ms`/`--fd` pre-fill into their matching
   fields; Extra args shows only `--not-a-real-flag xyz`
@@ -429,23 +416,17 @@ one `ui/launcher_agent.py` reachable.
    inspect the **Plugin config** group
 2. Select `probe.so`; inspect its fields, specifically `mode` (has an
    `enum`) and `buses` (an `array`)
-3. Fill some of `tcp.so`'s fields, leave others blank, click **+ Add**;
-   inspect `plugin_picker.values()`
+3. Fill some of `tcp.so`'s fields, leave others blank, click **+ Add** and look at the new list entry
 4. Select `pdu_router.so` (no schema)
 
 **Expected:**
-- Step 1: one field per key `tcp.so`'s schema declares (`iface`,
-  `retry_ms`, `max_retries`, `mss`, `time_wait_ms`, `rx_window`, `nagle`,
-  `keepalive_idle_ms`, `keepalive_interval_ms`, `keepalive_retry_count`),
-  each with an `e.g. <default>` placeholder; `nagle` (`bool`) renders as a
-  checkbox
+- Step 1: one readable field per key in `src/plugins/tcp/tcp.schema.json` (`retry_ms`, `mss`, ...) with
+  its default as an example; `nagle` and `standalone` are checkboxes
 - Step 2: `mode` renders as a dropdown of `passive`/`active`/`both`,
   pre-selected to its default (`both`); `buses` renders as a text field
   with a comma-separated example placeholder
-- Step 3: the added entry's `config` dict contains exactly the filled
-  fields, correctly typed (`retry_ms` a JSON integer, not a string;
-  `nagle` a JSON boolean) -- blank fields are omitted, not sent as empty
-  strings
+- Step 3: the entry contains the filled fields with the right type (`retry_ms` is a number, not text)
+  and the two checkboxes; blank fields are left out
 - Step 4: the Plugin config group is empty/hidden -- the flat JSON config
   field remains the only way to configure it, unregressed
 
@@ -527,27 +508,24 @@ one `ui/launcher_agent.py` reachable.
 2. **New veth…** with a name whose auto-derived `<name>_peer` would
    exceed 15 characters; inspect the live warning and attempt to submit
 3. **New vcan…** with a valid name; select it; **Down**, then **Up**
-4. **Configure CAN…** on that vcan with a bitrate
+4. **Configure CAN…** on that vcan
 5. **Delete** the vcan; select a physical interface (e.g. `can0`) and
    attempt **Delete**
-6. **New veth…** with a valid name; confirm both ends appear; **Delete**
-   one end
-7. On a real CAN FD interface already running (e.g. `can0` at
-   500000/2000000 FD): **Down**, then **Configure CAN…**; inspect the
-   dialog's pre-filled values and "Current: ..." label; change the
-   bitrate and uncheck CAN FD; submit; inspect the interface's real state
-   and up/down state afterward
+6. **New veth…** with the name `testpair`; confirm both ends appear; **Delete** one end
+7. On a real CAN FD interface that is up with FD (e.g. `can0`, set with **Configure CAN…** to
+   500000/2000000 FD): **Down**, then **Configure CAN…**; look at the values and the "Current: ..."
+   label; change the bitrate and uncheck CAN FD; submit; `ip -d link show can0`
+8. Set the interface back to its old bitrate and **Up**
 
 **Expected:**
-- Step 1: columns are Host, Name, Type, Up, Operstate, MAC; physical
+- Step 1: columns are Host, Name, Type, CAN Config, Up, Operstate, MAC; physical
   hardware appears read-only alongside virtual interfaces
 - Step 2: a red warning shows the actual peer name and character count
   before submit; submitting is rejected client-side with a clear message
   (no network round trip)
 - Step 3: the vcan appears in the table (`up`); Down/Up toggle the Up
   column correctly on the next poll
-- Step 4: a vcan has no real bitrate -- the kernel rejects the change and
-  the dialog surfaces a clear error, not a crash
+- Step 4: a message says that a virtual CAN interface has no bitrate to set
 - Step 5: the vcan deletes and disappears from the table; deleting the
   physical interface is refused client-side ("only vcan/veth interfaces
   created by this tool can be deleted here"), no network round trip, and
@@ -579,8 +557,7 @@ one `ui/launcher_agent.py` reachable.
    and colorized status cells (Managed Yes green, running/PASS green,
    exited nonzero red)
 3. Open a dialog (e.g. New Instance…) and inspect its styling
-4. On Settings, confirm host management (Add/Remove Host, Save/Load
-   Session) is present and functions the same as before the redesign
+4. On the Gateway page, find **+ Add Host**, **Remove Host**, **Save Session…** and **Load Session…**
 
 **Expected:**
 - Sidebar renders with legible icons (no missing-glyph boxes), the
@@ -590,8 +567,7 @@ one `ui/launcher_agent.py` reachable.
   color conventions described above
 - Dialogs match the dark theme (no jarring light-mode popup on a dark
   main window)
-- Settings' host management works identically to the old top-bar version
-  it replaced -- moving it didn't change its behavior, only its location
+- The host buttons are at the top of the Gateway page; the Settings page is still empty
 
 ---
 
@@ -639,18 +615,15 @@ one `ui/launcher_agent.py` reachable.
 3. **Edit…** the created instance; inspect the tick fields
 4. Change **Node tick (µs)** and save
 5. Paste a command line containing `BOAT_NODE_TICK_MS=<n>` (no `_US`)
-   into **From command line** and click **Parse && Fill**
+   into **From command line** and click **Parse & Fill**
 
 **Expected:**
 - Step 1: **Node tick (ms)** starts pre-filled with `1`; **Node tick
   (µs)** is blank with a "leave blank unless you need sub-ms precision"
   placeholder; the note states `BOAT_NODE_TICK_US` overrides
   `BOAT_NODE_TICK_MS` when both are set
-- Step 2: the created instance's stored `tick_ms` is `1`, `tick_us` is
-  `None`
-- Step 3: the dialog re-opens with `1`/blank pre-filled from the saved
-  instance
-- Step 4: the update persists the new `tick_us` value
+- Step 3: the dialog shows `1` and blank again
+- Step 4: after another **Edit…** the new value is still there
 - Step 5: **Node tick (ms)** updates to the pasted value, **Node tick
   (µs)** stays blank
 
@@ -665,11 +638,12 @@ one `ui/launcher_agent.py` reachable.
 
 **TestSteps:**
 1. Select the unmanaged row; click **Adopt…**
-2. Confirm the dialog, entering a name
+2. Confirm the dialog
 3. Stop, then Start the row
 
 **Expected:**
-- Step 1: the dialog appears only for an external row (Adopt is not offered for managed rows)
-- Step 2: the row turns managed, keeps its pid/port, and the gateway keeps running
+- Step 1: the dialog appears; for a managed row a message says that only `Managed = No` can be adopted
+- Step 2: the row turns managed and is called `adopted-<pid>`; it keeps its pid and port, and the
+  gateway keeps running
 - Step 3: behaves as TC_LauncherAgent_011 step 4; an agent error is shown in an
   "Adopt failed" message box, not swallowed

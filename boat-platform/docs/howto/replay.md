@@ -520,7 +520,11 @@ resume, or seek.
 
 ## Replay from event store
 
-Events recorded in the SQLite event store can be replayed:
+> **Not implemented in this version ([#139](https://github.com/AlexTech-stack/BoAt/issues/139)).**
+> Simulations do not record events yet. The gateway accepts the command, but sends nothing.
+> Use `boat replay stream` with an imported trace.
+
+Events recorded in the SQLite event store are meant to be replayed like this:
 
 ```bash
 # Replay all events from a simulation

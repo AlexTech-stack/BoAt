@@ -1584,6 +1584,156 @@ TEST_CASE("Reset rewinds the tick and only one simulation can be active",
   std::filesystem::remove(not_a_plugin);
 }
 
+TEST_CASE("A deleted scenario is gone, a kept one survives a restart", "[integration][gateway][scenario]") {
+  std::filesystem::remove("boat_config.db");
+  const auto temp_dir = std::filesystem::temp_directory_path();
+  const auto event_db_path = temp_dir / "boat_integration_scenario_events.db";
+  const auto trace_db_path = temp_dir / "boat_integration_scenario_traces.db";
+  boat::core::SimulationContext sim(777, 2);
+  boat::core::SignalBus signal_bus;
+  boat::core::ScenarioLoader scenario_loader;
+  boat::store::SqliteEventStore event_store(event_db_path.string());
+  boat::store::FlatFileTraceStore trace_store(trace_db_path.string());
+  boat::replay::ReplayController replay_controller(trace_store, event_store, sim.event_bus());
+  boat::hil::CanBusRegistry can_registry;
+  boat::hil::EthernetBusRegistry eth_registry;
+  boat::core::PluginManager plugin_manager;
+  boat::gateway::FrameSink frame_sink(can_registry, eth_registry);
+  boat::gateway::RpcAuditLog audit_log;
+  boat::gateway::GatewayContext ctx{
+      .sim = sim,
+      .signal_bus = signal_bus,
+      .scenario_loader = scenario_loader,
+      .event_store = event_store,
+      .trace_store = trace_store,
+      .replay_controller = replay_controller,
+      .can_bus_registry = can_registry,
+      .ethernet_bus_registry = eth_registry,
+      .plugin_manager = plugin_manager,
+      .frame_sink = frame_sink,
+      .audit_log = audit_log,
+      .effective_config = kTestEffectiveConfig,
+  };
+  boat::gateway::SimulationServiceImpl simulations(sim, can_registry, eth_registry);
+  auto scenarios = std::make_unique<boat::gateway::ScenarioServiceImpl>(ctx);
+
+  const auto simulate = [&](const std::string& scenario_id) {
+    boat::v1::CreateSimulationRequest request;
+    request.set_scenario_id(scenario_id);
+    boat::v1::SimulationResponse response;
+    return simulations.CreateSimulation(nullptr, &request, &response).error_code();
+  };
+  const auto remove = [&](const std::string& scenario_id) {
+    boat::v1::DeleteScenarioRequest request;
+    request.set_scenario_id(scenario_id);
+    boat::v1::DeleteScenarioResponse response;
+    return scenarios->DeleteScenario(nullptr, &request, &response).error_code();
+  };
+  const auto list = [&] {
+    boat::v1::ListScenariosRequest request;
+    boat::v1::ListScenariosResponse response;
+    REQUIRE(scenarios->ListScenarios(nullptr, &request, &response).ok());
+    std::vector<std::string> names;
+    for (const auto& scenario : response.scenarios()) {
+      names.push_back(scenario.scenario_id() + "=" + scenario.name());
+    }
+    return names;
+  };
+
+  for (const std::string id : {"keep", "drop"}) {
+    boat::v1::CreateScenarioRequest request;
+    request.mutable_scenario()->set_scenario_id(id);
+    request.mutable_scenario()->set_name("Name of " + id);
+    request.mutable_scenario()->set_content(
+        R"({"id":")" + id +
+        R"(","name":"x","version":"1.0","duration_ticks":10,"seed":1,"plugins":[],"signals":[],"faults":[]})");
+    boat::v1::ScenarioResponse response;
+    REQUIRE(scenarios->CreateScenario(nullptr, &request, &response).ok());
+  }
+  REQUIRE(simulate("drop") == grpc::StatusCode::OK);
+
+  REQUIRE(remove("drop") == grpc::StatusCode::OK);
+  REQUIRE(simulate("drop") == grpc::StatusCode::NOT_FOUND);
+  REQUIRE(remove("drop") == grpc::StatusCode::NOT_FOUND);
+
+  // A new service on the same database, as after a gateway restart.
+  scenarios = std::make_unique<boat::gateway::ScenarioServiceImpl>(ctx);
+  REQUIRE(list() == std::vector<std::string>{"keep=Name of keep"});
+  REQUIRE(remove("keep") == grpc::StatusCode::OK);
+  REQUIRE(list().empty());
+  REQUIRE(simulate("keep") == grpc::StatusCode::NOT_FOUND);
+
+  std::filesystem::remove("boat_config.db");
+  std::filesystem::remove(event_db_path);
+  std::filesystem::remove(trace_db_path);
+}
+
+TEST_CASE("WatchSimulation reports tick progress", "[integration][gateway][simulation]") {
+  std::filesystem::remove("boat_config.db");
+  boat::store::SqliteTomlConfigStore("boat_config.db")
+      .Set("scenario.watch",
+           std::string(R"({"id":"watch","name":"watch","version":"1.0","duration_ticks":10,"seed":1,)"
+                       R"("plugins":[],"signals":[],"faults":[]})"));
+  boat::core::SimulationContext sim(777, 2);
+  boat::hil::CanBusRegistry can_registry;
+  boat::hil::EthernetBusRegistry eth_registry;
+  boat::gateway::SimulationServiceImpl simulations(sim, can_registry, eth_registry);
+  grpc::ServerBuilder builder;
+  builder.RegisterService(&simulations);
+  std::unique_ptr<grpc::Server> server = builder.BuildAndStart();
+  REQUIRE(server != nullptr);
+  auto stub = boat::v1::SimulationService::NewStub(server->InProcessChannel({}));
+
+  boat::v1::CreateSimulationRequest create;
+  create.set_scenario_id("watch");
+  boat::v1::SimulationResponse created, response;
+  REQUIRE(simulations.CreateSimulation(nullptr, &create, &created).ok());
+  boat::v1::StartSimulationRequest start;
+  start.set_simulation_id(created.simulation().simulation_id());
+  REQUIRE(simulations.StartSimulation(nullptr, &start, &response).ok());
+
+  std::atomic<bool> done{false};
+  std::thread ticker([&] {
+    while (!done.load()) {
+      sim.scheduler().TickIfRunning();
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  });
+  // Three updates although the state stays RUNNING; there used to be one (#122).
+  boat::v1::GetSimulationStateRequest watch;
+  watch.set_simulation_id(created.simulation().simulation_id());
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(20));
+  auto stream = stub->WatchSimulation(&context, watch);
+  boat::v1::SimulationResponse first, second, third;
+  const bool read = stream->Read(&first) && stream->Read(&second) && stream->Read(&third);
+  // Stopping ends the stream, and STOPPED is the last thing it reports.
+  boat::v1::StopSimulationRequest stop;
+  stop.set_simulation_id(created.simulation().simulation_id());
+  const bool stopped = simulations.StopSimulation(nullptr, &stop, &response).ok();
+  boat::v1::SimulationResponse last;
+  while (stream->Read(&response)) last = response;
+  const grpc::Status end = stream->Finish();
+  done.store(true);
+  ticker.join();
+
+  REQUIRE(read);
+  REQUIRE(third.simulation().state() == boat::v1::SIMULATION_STATE_RUNNING);
+  REQUIRE(first.simulation().tick() < second.simulation().tick());
+  REQUIRE(second.simulation().tick() < third.simulation().tick());
+  REQUIRE(stopped);
+  REQUIRE(end.ok());
+  REQUIRE(last.simulation().state() == boat::v1::SIMULATION_STATE_STOPPED);
+
+  watch.set_simulation_id("unknown");
+  grpc::ClientContext unknown_context;
+  auto unknown = stub->WatchSimulation(&unknown_context, watch);
+  REQUIRE_FALSE(unknown->Read(&response));
+  REQUIRE(unknown->Finish().error_code() == grpc::StatusCode::NOT_FOUND);
+  server->Shutdown();
+  std::filesystem::remove("boat_config.db");
+}
+
 TEST_CASE("A slow frame subscriber overflows into dropped-oldest, and metrics say so",
           "[integration][gateway][frame][metrics]") {
   /* The gRPC streams used to buffer without bound: a fast bus plus a slow

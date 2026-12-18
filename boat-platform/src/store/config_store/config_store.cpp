@@ -212,4 +212,36 @@ void SqliteTomlConfigStore::Set(std::string_view key, ConfigValue value) {
   config_table_.erase(std::string(key));
 }
 
+bool SqliteTomlConfigStore::Erase(std::string_view key) {
+  sqlite3_stmt* stmt = nullptr;
+  if (sqlite3_prepare_v2(db_, "DELETE FROM config WHERE key = ?;", -1, &stmt, nullptr) != SQLITE_OK) {
+    throw std::runtime_error("failed to prepare config delete statement");
+  }
+  sqlite3_bind_text(stmt, 1, std::string(key).c_str(), -1, SQLITE_TRANSIENT);
+  const bool done = sqlite3_step(stmt) == SQLITE_DONE;
+  const bool erased = sqlite3_changes(db_) > 0;
+  sqlite3_finalize(stmt);
+  if (!done) {
+    throw std::runtime_error("failed to delete config value");
+  }
+  // Otherwise Get() would fall back to the value from the TOML file.
+  return config_table_.erase(std::string(key)) > 0 || erased;
+}
+
+std::vector<std::string> SqliteTomlConfigStore::Keys(std::string_view prefix) {
+  // substr() instead of LIKE: '_' and '%' in the prefix are ordinary characters.
+  constexpr const char* kSql = "SELECT key FROM config WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key;";
+  sqlite3_stmt* stmt = nullptr;
+  if (sqlite3_prepare_v2(db_, kSql, -1, &stmt, nullptr) != SQLITE_OK) {
+    throw std::runtime_error("failed to prepare config key query");
+  }
+  sqlite3_bind_text(stmt, 1, std::string(prefix).c_str(), -1, SQLITE_TRANSIENT);
+  std::vector<std::string> keys;
+  while (sqlite3_step(stmt) == SQLITE_ROW) {
+    keys.emplace_back(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
+  }
+  sqlite3_finalize(stmt);
+  return keys;
+}
+
 }  // namespace boat::store

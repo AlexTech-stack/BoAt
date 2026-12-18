@@ -11,7 +11,7 @@ BU_: ECU1 ECU2 ECU3
 
 BO_ 100 SampleMsg: 8 ECU1
  SG_ VehicleSpeed : 0|16@1+ (0.01,0) [0|400] "km/h" ECU2
- SG_ OutsideTemp : 16|8@0+ (0.5,-50) [-50|77.5] "degC" ECU2
+ SG_ OutsideTemp : 23|8@0+ (0.5,-50) [-50|77.5] "degC" ECU2
  SG_ MuxState M : 24|8@1+ (1,0) [0|3] "" ECU2
  SG_ SignalA m0 : 32|8@1+ (1,0) [0|255] "" ECU3
  SG_ SignalB m1 : 32|8@1+ (1,0) [0|255] "" ECU3

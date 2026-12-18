@@ -159,9 +159,9 @@ class SimulationServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def WatchSimulation(self, request, context):
-        """Streams **state changes**, not progress: an update is written on each
-        state-machine transition and nothing is sent while the simulation simply
-        runs. Poll `GetSimulationState` for the current tick. 
+        """Streams state changes at once and the tick at most every 100 ms. Nothing is
+        sent while neither changes. Ends after STOPPED or ERROR. NOT_FOUND for an
+        unknown id. 
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

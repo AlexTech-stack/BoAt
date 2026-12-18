@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include <toml++/toml.hpp>
 
@@ -21,6 +22,10 @@ class IConfigStore {
   virtual ~IConfigStore() = default;
   virtual std::optional<ConfigValue> Get(std::string_view key) = 0;
   virtual void Set(std::string_view key, ConfigValue value) = 0;
+  /* Removes a stored value; returns whether there was one. */
+  virtual bool Erase(std::string_view key) = 0;
+  /* Stored keys that start with `prefix`, sorted. */
+  virtual std::vector<std::string> Keys(std::string_view prefix) = 0;
   virtual void LoadToml(std::string_view file_path) = 0;
 };
 
@@ -31,6 +36,8 @@ class SqliteTomlConfigStore : public IConfigStore {
 
   std::optional<ConfigValue> Get(std::string_view key) override;
   void Set(std::string_view key, ConfigValue value) override;
+  bool Erase(std::string_view key) override;
+  std::vector<std::string> Keys(std::string_view prefix) override;
   void LoadToml(std::string_view file_path) override;
 
  private:

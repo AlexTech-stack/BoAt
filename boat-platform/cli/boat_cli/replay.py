@@ -243,7 +243,13 @@ def start_replay_from_events(
     multiplier: float = typer.Option(1.0, "--multiplier", "-m",
                                      help="Speed multiplier (>0). 2.0 = twice as fast."),
 ) -> None:
-    """Replay a simulation's recorded signal-change events, instead of an imported trace file."""
+    """Not implemented in this version: accepted by the gateway, but nothing is sent (#139).
+
+    Meant to replay a simulation's recorded signal-change events, instead of an imported trace file."""
+    # Simulations do not record events yet, so the gateway finds nothing to
+    # replay and still answers "accepted".
+    print_error("from-events is not implemented in this version: no frames will be sent. "
+                "Use 'boat replay stream' with an imported trace.")
     proto_speed = _SPEED_MAP.get(speed, replay_pb2.REPLAY_SPEED_REAL_TIME)
     response = ctx.obj["client"].replay.StartReplayFromEvents(
         replay_pb2.StartReplayFromEventsRequest(

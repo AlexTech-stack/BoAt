@@ -9,19 +9,22 @@ python3 -m boat [--db <path>] [--gateway <addr>] <command> [options]
 
 Commands
 --------
-can send   --msg <MessageName> [--bus <iface>] [--id <hex|int>]
+can send   --msg <MessageName> [--db-bus <Bus>] [--bus <iface>] [--id <hex|int>]
            [--data <hex>]          raw hex payload (bypasses signal packing)
            [--sig Name=val ...]    set individual signal physical values
 
-pdu send   --msg <MessageName>
+pdu send   --msg <MessageName> [--db-bus <Bus>]
            [--sig Name=val ...]
 
-eth send   --msg <MessageName> [--iface <name>]
+eth send   --msg <MessageName> [--db-bus <Bus>] [--iface <name>]
            [--data <hex>]
            [--src-mac <xx:xx:xx:xx:xx:xx>] [--dst-mac <xx:xx:xx:xx:xx:xx>]
 
 db  list                           list all messages in the database
-db  show   --msg <MessageName>     print message definition
+db  show   --msg <MessageName> [--db-bus <Bus>]     print message definition
+
+--db-bus selects the message by its Bus in the database. It is only needed for a
+name that exists on several buses; --bus/--iface say where to send it.
 
 Examples
 --------
@@ -68,12 +71,8 @@ def _handle_can_send(args, db, client) -> int:
     from boat.message import Message
     from boat.v1 import frame_pb2
 
-    entry = db.by_name(args.msg)
-    if entry is None:
-        print(f"Error: message '{args.msg}' not found in database.")
-        return 1
-
-    msg = Message(entry)
+    entry = db.find(args.msg, args.db_bus, ("CAN", "CANFD"))
+    msg   = Message(entry)
 
     # Apply --sig overrides
     for name, value in _parse_sigs(args.sig).items():
@@ -118,15 +117,8 @@ def _handle_pdu_send(args, db, client) -> int:
     from boat.message import Message
     from boat.v1 import pdu_pb2
 
-    entry = db.by_name(args.msg)
-    if entry is None:
-        print(f"Error: message '{args.msg}' not found.")
-        return 1
-    if entry["BusType"] != "ETH_PDU":
-        print(f"Error: '{args.msg}' has BusType={entry['BusType']}, expected ETH_PDU.")
-        return 1
-
-    msg = Message(entry)
+    entry = db.find(args.msg, args.db_bus, ("ETH_PDU",))
+    msg   = Message(entry)
     for name, value in _parse_sigs(args.sig).items():
         try:
             msg.set(name, value)
@@ -145,16 +137,9 @@ def _handle_pdu_send(args, db, client) -> int:
 
 
 def _handle_eth_send(args, db, client) -> int:
-    from boat.message import Message
     from boat.v1 import frame_pb2
 
-    entry = db.by_name(args.msg)
-    if entry is None:
-        print(f"Error: message '{args.msg}' not found.")
-        return 1
-    if entry["BusType"] != "ETH":
-        print(f"Error: '{args.msg}' has BusType={entry['BusType']}, expected ETH.")
-        return 1
+    entry = db.find(args.msg, args.db_bus, ("ETH",))
 
     if args.data:
         try:
@@ -189,22 +174,18 @@ def _handle_eth_send(args, db, client) -> int:
 
 
 def _handle_db_list(args, db) -> int:
-    print(f"{'DbId':>6}  {'BusType':<10}  {'MessageName'}")
-    print("-" * 50)
-    for name in sorted(db.names()):
-        e = db.by_name(name)
-        print(f"{e['DbId']:>6}  {e['BusType']:<10}  {name}")
+    print(f"{'DbId':>6}  {'BusType':<10}  {'Bus':<20}  {'MessageName'}")
+    print("-" * 64)
+    for e in sorted(db.messages(), key=lambda e: (e["MessageName"], e["DbId"])):
+        print(f"{e['DbId']:>6}  {e['BusType']:<10}  {e.get('Bus', ''):<20}  {e['MessageName']}")
     return 0
 
 
 def _handle_db_show(args, db) -> int:
     from boat.message import Message
 
-    entry = db.by_name(args.msg)
-    if entry is None:
-        print(f"Error: message '{args.msg}' not found.")
-        return 1
-    msg = Message(entry)
+    entry = db.find(args.msg, args.db_bus)
+    msg   = Message(entry)
     print(repr(msg))
     print(f"\n  Bus       : {entry['Bus']}")
     print(f"  SendType  : {entry['SendType']}  "
@@ -289,6 +270,11 @@ def build_parser() -> argparse.ArgumentParser:
     db_show = db_s.add_parser("show", help="Show a message definition")
     db_show.add_argument("--msg", required=True, metavar="NAME")
 
+    for command in (can_send, pdu_send, eth_send, db_show):
+        command.add_argument("--db-bus", default=None, metavar="BUS",
+                             help="Bus of the message in the database; only needed if the name "
+                                  "exists on several buses")
+
     return root
 
 
@@ -296,7 +282,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     import os
-    from boat.pdu_db import PduDatabase
+    from boat.pdu_db import MessageLookupError, PduDatabase
 
     parser = build_parser()
     args   = parser.parse_args(argv)
@@ -317,8 +303,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.domain == "db":
         if args.action == "list":
             return _handle_db_list(args, db)
-        if args.action == "show":
+        try:
             return _handle_db_show(args, db)
+        except MessageLookupError as e:
+            print(f"Error: {e}")
+            return 1
 
     # All other commands need a gRPC connection
     import grpc
@@ -331,6 +320,9 @@ def main(argv: list[str] | None = None) -> int:
             return _handle_pdu_send(args, db, client)
         if args.domain == "eth":
             return _handle_eth_send(args, db, client)
+    except MessageLookupError as e:
+        print(f"Error: {e}")
+        return 1
     except grpc.RpcError as e:
         print(f"gRPC error: {e.details()}")
         return 1

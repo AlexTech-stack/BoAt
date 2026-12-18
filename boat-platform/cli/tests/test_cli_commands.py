@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import re
 import struct
+from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -14,7 +16,8 @@ import pytest
 import grpc
 from typer.testing import CliRunner
 
-from boat.v1 import can_tp_pb2, fault_pb2, metrics_pb2
+from boat.v1 import can_tp_pb2, fault_pb2, frame_pb2, metrics_pb2
+from boat_cli import completions, stream
 from boat_cli.main import app
 
 runner = CliRunner()
@@ -864,3 +867,217 @@ def test_uncaught_rpc_error_is_one_line_not_a_traceback() -> None:
         assert "RPC error [NOT_FOUND]: trace id not found" in result.output
         assert "Traceback" not in result.output
         assert not isinstance(result.exception, grpc.RpcError)
+
+
+# ── PDU database commands (#119) ─────────────────────────────────────────────
+
+_CONFIG = Path(__file__).resolve().parents[2] / "config"
+_EXAMPLE_DB = str(_CONFIG / "pdu_db_example.json")
+_MULTI_BUS_DB = str(_CONFIG / "pdu_db_test.json")
+
+
+def test_db_list_shows_every_message() -> None:
+    for path in (_EXAMPLE_DB, _MULTI_BUS_DB):
+        result = runner.invoke(app, ["db", "list", "--db", path], terminal_width=200)
+        assert result.exit_code == 0, result.output
+        for message in json.loads(Path(path).read_text())["messages"]:
+            assert re.search(rf"\b{message['DbId']}\b", result.output)
+
+
+def test_db_show() -> None:
+    result = runner.invoke(app, ["db", "show", "--db", _EXAMPLE_DB, "--msg", "Motor_1", "--pack"])
+    assert result.exit_code == 0, result.output
+    assert "Motor_CAN" in result.output and "Packed InitValues (8 bytes)" in result.output
+
+    result = runner.invoke(app, ["db", "show", "--db", _EXAMPLE_DB, "--msg", "Nope"])
+    assert result.exit_code == 1 and "'Nope' not found" in result.output
+
+
+def test_db_show_asks_for_the_bus_of_an_ambiguous_name() -> None:
+    args = ["db", "show", "--db", _MULTI_BUS_DB, "--msg", "VehicleSpeed"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1 and "Powertrain_CAN" in result.output
+
+    result = runner.invoke(app, [*args, "--db-bus", "Powertrain_CAN"])
+    assert result.exit_code == 0, result.output
+
+
+def test_message_name_completion_filters_by_bus_type() -> None:
+    ctx = SimpleNamespace(params={"db": _EXAMPLE_DB})
+    types = {m["MessageName"]: m["BusType"] for m in json.loads(Path(_EXAMPLE_DB).read_text())["messages"]}
+    for complete, wanted in ((completions.complete_can_msg_name, {"CAN", "CANFD"}),
+                             (completions.complete_eth_msg_name, {"ETH"}),
+                             (completions.complete_pdu_msg_name, {"ETH_PDU"})):
+        assert sorted(complete(ctx, "")) == sorted(n for n, t in types.items() if t in wanted)
+
+
+# ── boat frame subscribe (#121) ──────────────────────────────────────────────
+
+def _subscribe(stream, *args: str, json_mode: bool = False):
+    """Run `boat frame subscribe` on a fake stream; returns (result, requests)."""
+    requests: list = []
+
+    def open_stream(request):
+        requests.append(request)
+        return stream() if callable(stream) else iter(stream)
+
+    client = SimpleNamespace(frame=SimpleNamespace(SubscribeFrames=open_stream))
+    with patch("boat_cli.main.BoAtClient", return_value=client):
+        result = runner.invoke(app, [*(["--json"] if json_mode else []), "frame", "subscribe", *args])
+    return result, requests
+
+
+_TIME_NS = 1_700_000_000_512_000_000
+_TIME = datetime.fromtimestamp(1_700_000_000).strftime("%H:%M:%S") + ":512"
+_CAN_FRAME = frame_pb2.Frame(
+    bus_type=frame_pb2.Frame.CAN, iface="vcan0", timestamp_ns=_TIME_NS, payload=b"\xde\xad\xbe\xef",
+    can=frame_pb2.CanMetadata(can_id=0x456, dlc=4))
+_FD_FRAME = frame_pb2.Frame(
+    bus_type=frame_pb2.Frame.CANFD, iface="vcan0", timestamp_ns=_TIME_NS, payload=b"\x01",
+    can=frame_pb2.CanMetadata(can_id=0x123, dlc=1, flags=0x10 | 0x08 | 0x04 | 0x01))
+_ETH_FRAME = frame_pb2.Frame(
+    bus_type=frame_pb2.Frame.ETHERNET, iface="veth0", timestamp_ns=_TIME_NS, payload=b"\xde\xad",
+    eth=frame_pb2.EthMetadata(src_mac=bytes.fromhex("020000000001"), dst_mac=bytes.fromhex("020000000002"),
+                              ethertype=0x88B5, dst_ip=bytes([10, 0, 0, 1])))
+
+
+def test_frame_subscribe_prints_all_metadata() -> None:
+    result, _ = _subscribe([_CAN_FRAME, _FD_FRAME, _ETH_FRAME])
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[1:] == [
+        f"{_TIME}  [CAN]       vcan0  0x456  dlc=4  DE AD BE EF",
+        f"{_TIME}  [CANFD]     vcan0  0x00000123  dlc=1  flags=EXT,FD,BRS,SELF  01",
+        f"{_TIME}  [ETHERNET]  veth0  02:00:00:00:00:01 -> 02:00:00:00:00:02  type=0x88B5  "
+        "- -> 10.0.0.1  [2B]  DE AD",
+    ]
+
+
+def test_frame_subscribe_json_has_one_object_per_line() -> None:
+    result, _ = _subscribe([_CAN_FRAME, _ETH_FRAME], json_mode=True)
+    can_frame, eth_frame = map(json.loads, result.output.splitlines())
+    assert can_frame == {"timestamp_ns": _TIME_NS, "bus_type": "CAN", "iface": "vcan0",
+                         "payload": "DEADBEEF", "can_id": "0x456", "dlc": 4, "flags": []}
+    assert eth_frame["src_mac"] == "02:00:00:00:00:01" and eth_frame["dst_ip"] == "10.0.0.1"
+
+
+def test_frame_subscribe_rejects_unknown_bus_type() -> None:
+    """An unknown name used to be ignored, which subscribed to everything."""
+    result, requests = _subscribe([], "--bus-types", "eth")
+    assert result.exit_code == 2 and "Unknown bus type: ETH" in result.output
+    assert not requests
+    result, requests = _subscribe([], "--bus-types", "can, ethernet")
+    assert list(requests[0].bus_types) == [frame_pb2.Frame.CAN, frame_pb2.Frame.ETHERNET]
+
+
+# ── streams that survive a gateway restart (#133) ────────────────────────────
+
+class _StreamError(grpc.RpcError):
+    def __init__(self, code=grpc.StatusCode.UNAVAILABLE):
+        self._code = code
+
+    def code(self):
+        return self._code
+
+    def details(self):
+        return "gone"
+
+
+def _streams(*runs):
+    """Each opened stream yields the items of the next run and raises its error."""
+    remaining = iter(runs)
+
+    def open_stream():
+        for item in next(remaining):
+            if isinstance(item, Exception):
+                raise item
+            yield item
+
+    return open_stream
+
+
+def test_stream_continues_after_a_gateway_restart(monkeypatch) -> None:
+    monkeypatch.setattr(stream, "_RETRY_S", 0.001)
+    for code in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.CANCELLED):
+        result, requests = _subscribe(_streams(
+            [_CAN_FRAME, _StreamError(code)], [_StreamError()], [_StreamError()], [_CAN_FRAME]))
+        assert result.exit_code == 0, result.output
+        assert len(requests) == 4
+        assert result.output.count("DE AD BE EF") == 2
+        assert result.output.count("Waiting up to 60 s") == 1
+        assert result.output.count("Connected again.") == 1
+
+
+def test_stream_gives_up(monkeypatch) -> None:
+    monkeypatch.setattr(stream, "_RETRY_S", 0.001)
+    endless = (run for run in [[_CAN_FRAME, _StreamError()], *([[_StreamError()]] * 10_000)])
+    result, requests = _subscribe(_streams(*endless), "--reconnect-timeout", "0.05")
+    assert result.exit_code == 1 and "RPC error [UNAVAILABLE]: gone" in result.output
+    assert len(requests) > 2
+
+
+def test_stream_does_not_wait_if_there_never_was_a_gateway() -> None:
+    """TC_CLI_004: a wrong address must fail at once."""
+    result, requests = _subscribe(_streams([_StreamError()]))
+    assert result.exit_code == 1 and len(requests) == 1
+    assert "Waiting" not in result.output
+
+
+def test_stream_without_reconnect_and_with_other_errors() -> None:
+    result, requests = _subscribe(_streams([_CAN_FRAME, _StreamError()]), "--reconnect-timeout", "0")
+    assert result.exit_code == 1 and len(requests) == 1
+    result, requests = _subscribe(_streams([_CAN_FRAME, _StreamError(grpc.StatusCode.INVALID_ARGUMENT)]))
+    assert result.exit_code == 1 and len(requests) == 1
+
+
+# ── simulation states (#122) ─────────────────────────────────────────────────
+
+def test_sim_state_is_a_name_in_text_and_a_number_in_json() -> None:
+    with patch("boat_cli.main.BoAtClient", return_value=_fake_client()) as factory:
+        factory.return_value.simulation.WatchSimulation = Mock(return_value=[
+            SimpleNamespace(simulation=SimpleNamespace(simulation_id="sim-1", tick=tick, state=2))
+            for tick in (10, 20)])
+        result = runner.invoke(app, ["sim", "watch", "sim-1"])
+        assert result.output.splitlines() == ["sim-1  tick 10  RUNNING", "sim-1  tick 20  RUNNING"]
+        result = runner.invoke(app, ["--json", "sim", "watch", "sim-1"])
+        assert json.loads(result.output.splitlines()[0]) == [{"simulation_id": "sim-1", "tick": 10, "state": 2}]
+        assert "IDLE" in runner.invoke(app, ["sim", "list"]).output
+
+
+@pytest.mark.parametrize("name, content", [
+    ("damaged.pcapng", b"\x0a\x0d\x0d\x0a\x1c\x00\x00\x00"),
+    ("empty.blf", b""),
+    ("garbage.blf", bytes(range(200))),
+    ("bad_id.asc", b"date Mon Jan 1 00:00:00 2024\nbase hex timestamps absolute\n"
+                   b" 0.1 1 ZZZ Rx d 1 00\n"),
+    ("binary.asc", b"\xff\xfe\x80\x81" * 20),
+])
+def test_replay_import_reports_a_damaged_trace_in_one_line(tmp_path, name, content) -> None:
+    trace = tmp_path / name
+    trace.write_bytes(content)
+
+    with patch("boat_cli.main.BoAtClient", return_value=_fake_client()):
+        result = runner.invoke(app, ["replay", "import", str(trace), "--trace-id", "t"])
+
+    assert result.exit_code == 1
+    # Anything else than SystemExit would reach the user as a traceback.
+    assert isinstance(result.exception, SystemExit)
+    assert result.output.strip()
+
+
+def test_tls_configuration_error_is_reported_in_one_line(monkeypatch) -> None:
+    monkeypatch.setenv("BOAT_TLS", "1")
+    monkeypatch.setenv("BOAT_TLS_CLIENT_CERT", "client.pem")
+    monkeypatch.delenv("BOAT_TLS_CLIENT_KEY", raising=False)
+
+    result = runner.invoke(app, ["frame", "list-ifaces"])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "BOAT_TLS_CLIENT_KEY" in result.output
+
+
+def test_replay_from_events_says_that_it_is_not_implemented() -> None:
+    with patch("boat_cli.main.BoAtClient", return_value=_fake_client()):
+        result = runner.invoke(app, ["replay", "from-events", "--sim-id", "sim-1"])
+
+    assert "not implemented in this version" in " ".join(result.output.split())

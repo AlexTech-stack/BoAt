@@ -49,7 +49,11 @@ interfaces are the safe default; physical ones are chosen explicitly via
 
 **Physical Ethernet injection needs elevated capability.** Raw L2 frames require
 `CAP_NET_RAW` (`sudo setcap cap_net_raw+ep <gateway binary>`). Prefer that over running the
-gateway as root.
+gateway as root. Whoever can run such a binary can use the capability, because the gateway
+loads any plugin it is given. Normally the kernel also hides such a process from its own user;
+the gateway lifts that after startup (it drops the capability on its main thread and sets
+`PR_SET_DUMPABLE`), so that the Launcher Agent can read its configuration. As a side effect,
+core dumps are possible again.
 
 **The web UIs and tools under `ui/` and `tools/` have no authentication either**, and some
 accept paths and shell out. They are development tools meant for `localhost`, and now bind

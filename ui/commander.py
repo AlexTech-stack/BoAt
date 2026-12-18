@@ -3,13 +3,17 @@
 
 """
 BoAt Platform — Commander Panel
-Run:  python3 demo/commander.py
+Run:  python3 ui/commander.py
 Open: http://localhost:8082
+
+The PDU tab loads databases from boat-platform/config. BOAT_CMD_PDU_DIRS replaces
+that with a list of folders, separated like PATH.
 
 Bind: 127.0.0.1 by default. Set BOAT_CMD_BIND to a routable address only on a
 trusted network; this tool is unauthenticated and can send bus traffic.
 """
 from __future__ import annotations
+import json
 import os
 import sys
 import threading
@@ -24,23 +28,43 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from boat.client import BoAtClient
 from boat.v1 import bus_pb2, frame_pb2
+from boat.message import Message
 from boat.pdu_db import PduDatabase
 _CANFD_FDF = 0x04
 _CANFD_BRS = 0x01
+_CAN_EXTENDED = 0x10
 _DEFAULT_GW = os.environ.get("BOAT_GATEWAY", "localhost:50051")
 _PORT       = int(os.environ.get("BOAT_CMD_PORT", "8082"))
 _BIND       = os.environ.get("BOAT_CMD_BIND", "").strip() or "127.0.0.1"
 _CONFIG_DIR = Path(__file__).resolve().parent.parent / "boat-platform" / "config"
-_LAST_IMPORT_FILE = _CONFIG_DIR / ".last_import"
+# Folders the PDU tab may load databases from.
+_PDU_DIRS = [Path(d).expanduser() for d in os.environ.get("BOAT_CMD_PDU_DIRS", "").split(os.pathsep)
+             if d.strip()] or [_CONFIG_DIR]
+# Last loaded database and the bus -> interface assignment. The Launcher has its
+# own memory: loading a database here must not make it create interfaces (#131).
+_STATE_FILE = _CONFIG_DIR / ".commander_state.json"
 
 
-def _resolve_config_path(filename: str) -> Path:
-    """Resolve a PDU database name under _CONFIG_DIR, rejecting traversal."""
-    fp = (_CONFIG_DIR / filename).expanduser().resolve()
+def _load_state() -> dict:
     try:
-        fp.relative_to(_CONFIG_DIR.resolve())
-    except ValueError:
-        raise HTTPException(403, f"Path must be inside {_CONFIG_DIR}")
+        state = json.loads(_STATE_FILE.read_text(encoding="utf-8"))
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_state(**changes) -> None:
+    _STATE_FILE.write_text(json.dumps({**_load_state(), **changes}, indent=2), encoding="utf-8")
+
+
+def _resolve_pdu_path(filename: str, folder: int = 0) -> Path:
+    """Resolve a database name below one of _PDU_DIRS, rejecting traversal."""
+    if not 0 <= folder < len(_PDU_DIRS):
+        raise HTTPException(404, f"Unknown database folder {folder}")
+    root = _PDU_DIRS[folder].resolve()
+    fp = (root / filename).expanduser().resolve()
+    if not fp.is_relative_to(root):
+        raise HTTPException(403, f"Path must be inside {root}")
     return fp
 
 
@@ -52,168 +76,116 @@ def _client(address: str) -> BoAtClient:
     if address not in _clients:
         _clients[address] = BoAtClient(address)
     return _clients[address]
-# ── PDU signal packing ────────────────────────────────────────────────────────
-def _pack_intel(data: bytearray, start_pos: int, length: int, value: int) -> None:
-    """Intel/Little-endian: LSB at start_pos, bits increment upward."""
-    for i in range(length):
-        bit_pos = start_pos + i
-        byte_idx = bit_pos // 8
-        bit_idx = bit_pos % 8
-        if (value >> i) & 1:
-            data[byte_idx] |= (1 << bit_idx)
-
-def _pack_motorola(data: bytearray, start_pos: int, length: int, value: int) -> None:
-    """Motorola/Big-endian: MSB at start_pos, address decreases downward."""
-    current_byte = start_pos // 8
-    current_bit = start_pos % 8
-    for bit_i in range(length):
-        if (value >> (length - 1 - bit_i)) & 1:
-            data[current_byte] |= (1 << current_bit)
-        current_bit -= 1
-        if current_bit < 0:
-            current_byte -= 1
-            current_bit = 7
+# ── PDU frames ────────────────────────────────────────────────────────────────
+_SIGNAL_VALUES: dict[tuple[int, int], float] = {}
+_PAYLOAD_OVERRIDES: dict[int, bytes] = {}
 
 def _build_frame_data(message: dict, db_id: int | None = None) -> bytes:
-    """Pack all signals from a PDU message into a byte array using override values."""
+    """Payload of a database message, with the values set in the PDU tab."""
     if db_id is not None and db_id in _PAYLOAD_OVERRIDES:
         return _PAYLOAD_OVERRIDES[db_id]
-    frame_length = message.get("Length", 8)
-    data = bytearray(frame_length)
+    msg = Message({"Length": 8, **message})
     for sig in message.get("signals", []):
-        init_val = sig.get("InitValue", 0)
-        if db_id is not None:
-            override_val = _SIGNAL_VALUES.get((db_id, sig["id"]))
-            if override_val is not None:
-                init_val = override_val
-        factor = float(sig.get("Factor", 1.0))
-        offset_val = float(sig.get("Offset", 0.0))
-        start_pos = sig.get("StartPos", 0)
-        sig_len = sig.get("Length", 8)
-        byte_order = sig.get("ByteOrder", 0)
-        value_type = sig.get("ValueType", "Unsigned")
-        if factor != 1.0 or offset_val != 0.0:
-            raw_value = int(round((init_val - offset_val) / factor))
+        value = _SIGNAL_VALUES.get((db_id, sig["id"]))
+        if value is not None:
+            msg.set(sig["SignalName"], value)
+    return msg.pack()
+
+def _check_signal_value(sig: dict, value: float) -> None:
+    """Reject a value that does not fit into the signal's bits.
+
+    The packer keeps only the low bits, so such a value would go out as a
+    completely different one. Min and Max are not enforced: sending values
+    outside the specified range is a valid test.
+    """
+    factor, offset = sig.get("Factor") or 1.0, sig.get("Offset", 0.0)
+    bits = sig["Length"]
+    low, high = 0, (1 << bits) - 1
+    if sig.get("ValueType") == "Signed":
+        low, high = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+    if not low <= round((value - offset) / factor) <= high:
+        limits = sorted((low * factor + offset, high * factor + offset))
+        raise HTTPException(400, f"{value:g} does not fit into {sig['SignalName']} ({bits} bit): "
+                                 f"use {limits[0]:.15g} to {limits[1]:.15g} {sig.get('Unit', '')}".rstrip())
+
+def _bus_kind(message: dict) -> str:
+    return "can" if message.get("BusType") in ("CAN", "CANFD") else "eth"
+
+def _gateway_ifaces(address: str) -> dict[str, list[str]]:
+    """The gateway's interfaces: {"can": [...], "eth": [...]}."""
+    ifaces: dict[str, list[str]] = {"can": [], "eth": []}
+    for i in _client(address).frame.ListInterfaces(frame_pb2.ListInterfacesRequest()).interfaces:
+        ifaces["eth" if i.bus_type == frame_pb2.Frame.ETHERNET else "can"].append(i.iface)
+    return ifaces
+
+def _iface_for_bus(bus: str, available: list[str]) -> str:
+    """Interface for a database bus, or "" if the user has to choose one.
+
+    In this order: the user's choice, the interface the Launcher creates for the
+    bus (same name in lower case, at most 15 characters), the only interface
+    there is. Never a guess between several: they may be real vehicle buses.
+    """
+    chosen = _load_state().get("bus_map", {}).get(bus)
+    if chosen:
+        return chosen if chosen in available else ""
+    for name in (bus, bus.lower().replace(" ", "_")[:15]):
+        if name in available:
+            return name
+    return available[0] if len(available) == 1 else ""
+
+class PduSendError(Exception):
+    pass
+
+# (gateway, bus) -> interface, so a cyclic message does not ask the gateway every time.
+_IFACE_CACHE: dict[tuple[str, str], str] = {}
+
+def _send_pdu_message(address: str, msg: dict) -> str:
+    """Send a database message once; returns the interface it was sent on."""
+    bus, kind = msg.get("Bus", ""), _bus_kind(msg)
+    try:
+        iface = _IFACE_CACHE.get((address, bus), "")
+        if not iface:
+            available = _gateway_ifaces(address)[kind]
+            iface = _iface_for_bus(bus, available)
+            if not iface:
+                raise PduSendError(f"No interface assigned to bus '{bus}' "
+                                   f"(gateway has: {', '.join(available) or 'none'})")
+            _IFACE_CACHE[(address, bus)] = iface
+        data = _build_frame_data(msg, db_id=msg["DbId"])
+        if kind == "can":
+            flags = _CAN_EXTENDED if msg.get("FrameType") == 1 else 0
+            if msg["BusType"] == "CANFD":
+                flags |= _CANFD_FDF | (_CANFD_BRS if msg.get("BRS") else 0)
+            frame = _build_can_frame(msg.get("Identifier", 0), data, iface, flags)
         else:
-            raw_value = int(init_val)
-        max_val = (1 << sig_len) - 1
-        if value_type == "Signed":
-            half = 1 << (sig_len - 1)
-            raw_value = max(-half, min(half - 1, raw_value)) & max_val
-        elif value_type == "Bool":
-            raw_value = 1 if init_val else 0
-        else:
-            raw_value = max(0, min(max_val, raw_value))
-        if byte_order == 0:
-            _pack_intel(data, start_pos, sig_len, raw_value)
-        else:
-            _pack_motorola(data, start_pos, sig_len, raw_value)
-    return bytes(data)
+            frame = _build_eth_frame(msg.get("EtherType", 0x0800), data, iface,
+                                     _parse_mac(msg.get("SrcMAC", "")), _parse_mac(msg.get("DstMAC", "")))
+        if not _client(address).frame.SendFrame(frame_pb2.SendFrameRequest(frame=frame)).accepted:
+            raise PduSendError(f"Gateway rejected the frame ({iface})")
+        return iface
+    except grpc.RpcError as e:
+        _IFACE_CACHE.pop((address, bus), None)  # the gateway may have other interfaces now
+        raise PduSendError(f"{e.code().name}: {e.details()}") from e
 
 # ── PDU cyclic sender ─────────────────────────────────────────────────────────
 _CYCLIC_STOP: dict[int, threading.Event] = {}
 _CYCLIC_STATS: dict[int, dict] = {}
-_CYCLIC_LOCK = threading.Lock()
-_SIGNAL_VALUES: dict[tuple[int, int], float] = {}
-_PAYLOAD_OVERRIDES: dict[int, bytes] = {}
 
-def _normalize_bus(bus_name: str) -> str:
-    """Normalize a PDU DB bus name to a Linux interface name."""
-    n = bus_name.lower().replace(" ", "_")
-    if len(n) > 15:
-        n = n[:15]
-    return n
-
-def _cyclic_can_sender(db_id: int, gateway: str, msg: dict, cycle_ms: int) -> None:
-    bus = _normalize_bus(msg.get("Bus", ""))
-    identifier = msg.get("Identifier", 0)
-    is_fd = msg.get("BusType", "") == "CANFD"
-    brs = msg.get("BRS", False)
-    frame_type = msg.get("FrameType", 0)
-    if frame_type == 1:
-        identifier |= 0x80000000
-    flags = _CANFD_FDF if is_fd else 0
-    if brs and is_fd:
-        flags |= _CANFD_BRS
-    cycle_s = cycle_ms / 1000.0
-    client = None
-    deadline = _time_module.monotonic() + cycle_s
-    stop_event = _CYCLIC_STOP.get(db_id, threading.Event())
-    while not stop_event.is_set():
+def _cyclic_sender(address: str, msg: dict, cycle_s: float, stop: threading.Event, stats: dict) -> None:
+    """Send a message every cycle until stopped; `stats` has one writer, this thread."""
+    deadline = _time_module.monotonic()
+    while not stop.is_set():
         try:
-            data = _build_frame_data(msg, db_id=db_id)
-            dlc = len(data)
-            if client is None:
-                client = BoAtClient(gateway)
-            frame = _build_can_frame(identifier, data, bus, flags, dlc=dlc)
-            client.frame.SendFrame(frame_pb2.SendFrameRequest(frame=frame))
-            with _CYCLIC_LOCK:
-                s = _CYCLIC_STATS.get(db_id, {"count": 0})
-                s["count"] = s.get("count", 0) + 1
-                _CYCLIC_STATS[db_id] = s
-        except Exception:
-            with _CYCLIC_LOCK:
-                s = _CYCLIC_STATS.get(db_id, {"count": 0})
-                s["count"] = s.get("count", 0) + 1
-                _CYCLIC_STATS[db_id] = s
-            try:
-                if client: client.close()
-            except Exception: pass
-            client = None
-            _time_module.sleep(0.5)
-            deadline = _time_module.monotonic() + cycle_s
-            stop_event = _CYCLIC_STOP.get(db_id, threading.Event())
-            continue
-        now = _time_module.monotonic()
-        if deadline > now:
-            _time_module.sleep(deadline - now)
+            _send_pdu_message(address, msg)
+            stats["count"] += 1
+            stats["last_error"] = ""
+        except Exception as e:
+            stats["errors"] += 1
+            stats["last_error"] = str(e)
+            stop.wait(0.5)
+            deadline = _time_module.monotonic()
         deadline += cycle_s
-    if client:
-        try: client.close()
-        except Exception: pass
-
-def _cyclic_eth_sender(db_id: int, gateway: str, msg: dict, cycle_ms: int) -> None:
-    bus = _normalize_bus(msg.get("Bus", ""))
-    ethertype = msg.get("EtherType", 0x0800)
-    src_mac_raw = msg.get("SrcMAC", "")
-    dst_mac_raw = msg.get("DstMAC", "")
-    src_mac = _parse_hex_bytes(src_mac_raw) if src_mac_raw else b""
-    dst_mac = _parse_hex_bytes(dst_mac_raw) if dst_mac_raw else b""
-    cycle_s = cycle_ms / 1000.0
-    client = None
-    deadline = _time_module.monotonic() + cycle_s
-    stop_event = _CYCLIC_STOP.get(db_id, threading.Event())
-    while not stop_event.is_set():
-        try:
-            data = _build_frame_data(msg, db_id=db_id)
-            if client is None:
-                client = BoAtClient(gateway)
-            frame = _build_eth_frame(ethertype, data, bus, src_mac, dst_mac)
-            client.frame.SendFrame(frame_pb2.SendFrameRequest(frame=frame))
-            with _CYCLIC_LOCK:
-                s = _CYCLIC_STATS.get(db_id, {"count": 0})
-                s["count"] = s.get("count", 0) + 1
-                _CYCLIC_STATS[db_id] = s
-        except Exception:
-            with _CYCLIC_LOCK:
-                s = _CYCLIC_STATS.get(db_id, {"count": 0})
-                s["count"] = s.get("count", 0) + 1
-                _CYCLIC_STATS[db_id] = s
-            try:
-                if client: client.close()
-            except Exception: pass
-            client = None
-            _time_module.sleep(0.5)
-            deadline = _time_module.monotonic() + cycle_s
-            stop_event = _CYCLIC_STOP.get(db_id, threading.Event())
-            continue
-        now = _time_module.monotonic()
-        if deadline > now:
-            _time_module.sleep(deadline - now)
-        deadline += cycle_s
-    if client:
-        try: client.close()
-        except Exception: pass
+        stop.wait(max(0.0, deadline - _time_module.monotonic()))
 
 # ── Request models ─────────────────────────────────────────────────────────────
 class CanSendReq(BaseModel):
@@ -414,72 +386,83 @@ def api_bus_publish(req: BusPublishReq):
 # ── PDU DB API ─────────────────────────────────────────────────────────────────
 @app.get("/api/pdu/list")
 def api_pdu_list():
-    if not _CONFIG_DIR.is_dir():
-        return {"files": []}
-    files = sorted(f.name for f in _CONFIG_DIR.iterdir()
-                   if f.suffix == ".json" and f.name != "pdu_db.schema.json")
+    files = [{"folder": i, "folder_name": str(folder), "filename": f.name}
+             for i, folder in enumerate(_PDU_DIRS) if folder.is_dir()
+             for f in sorted(folder.glob("*.json"))
+             if f.name != "pdu_db.schema.json" and not f.name.startswith(".")]
     return {"files": files}
 
 @app.get("/api/pdu/last-import")
 def api_pdu_last_import():
-    if _LAST_IMPORT_FILE.is_file():
-        fn = _LAST_IMPORT_FILE.read_text().strip()
-        return {"filename": fn if fn else None}
-    return {"filename": None}
+    last = _load_state().get("last_import") or {}
+    return {"filename": last.get("filename"), "folder": last.get("folder", 0)}
+
+def _message_list() -> list[dict]:
+    return [{
+        "db_id": m["DbId"],
+        "name": m["MessageName"],
+        "bus": m.get("Bus", ""),
+        "bus_type": m["BusType"],
+        "send_type": m.get("SendType", ""),
+        "cycle_time": m.get("CycleTime", 0),
+        "identifier": m.get("Identifier"),
+        "length": m.get("Length", 0),
+        "frame_type": m.get("FrameType", 0),
+        "signal_count": len(m.get("signals", [])),
+        "active": m["DbId"] in _CYCLIC_STOP and not _CYCLIC_STOP[m["DbId"]].is_set(),
+    } for m in _PDU_DB.messages() if m.get("BusType") in ("CAN", "CANFD", "ETH", "ETH_PDU")]
 
 @app.post("/api/pdu/import")
-def api_pdu_import(filename: str):
+def api_pdu_import(filename: str, folder: int = 0):
     global _PDU_DB, _PDU_FILENAME
-    path = _resolve_config_path(filename)
+    path = _resolve_pdu_path(filename, folder)
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"File not found: {filename}")
     try:
-        _PDU_DB = PduDatabase(str(path))
-        _PDU_FILENAME = filename
-        _LAST_IMPORT_FILE.write_text(filename)
+        database = PduDatabase(str(path))
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Failed to parse PDU DB: {e}")
-    messages = []
-    for m in _PDU_DB.messages():
-        bt = m.get("BusType", "")
-        if bt in ("CAN", "CANFD", "ETH", "ETH_PDU"):
-            messages.append({
-                "db_id": m["DbId"],
-                "name": m["MessageName"],
-                "bus": m.get("Bus", ""),
-                "bus_type": bt,
-                "send_type": m.get("SendType", ""),
-                "cycle_time": m.get("CycleTime", 0),
-                "identifier": m.get("Identifier"),
-                "length": m.get("Length", 0),
-                "frame_type": m.get("FrameType", 0),
-                "signal_count": len(m.get("signals", [])),
-            })
-    return {"ok": True, "filename": filename, "messages": messages}
+    if _PDU_FILENAME != str(path):
+        # Values and running senders belong to the old database's DbIds.
+        api_pdu_cyclic_stop_all()
+        _SIGNAL_VALUES.clear()
+        _PAYLOAD_OVERRIDES.clear()
+    _PDU_DB, _PDU_FILENAME = database, str(path)
+    _save_state(last_import={"filename": filename, "folder": folder})
+    return {"ok": True, "filename": filename, "messages": _message_list()}
 
 @app.get("/api/pdu/messages")
 def api_pdu_messages():
     if _PDU_DB is None:
         raise HTTPException(status_code=404, detail="No PDU DB loaded")
-    messages = []
-    for m in _PDU_DB.messages():
-        bt = m.get("BusType", "")
-        if bt in ("CAN", "CANFD", "ETH", "ETH_PDU"):
-            db_id = m["DbId"]
-            messages.append({
-                "db_id": db_id,
-                "name": m["MessageName"],
-                "bus": m.get("Bus", ""),
-                "bus_type": bt,
-                "send_type": m.get("SendType", ""),
-                "cycle_time": m.get("CycleTime", 0),
-                "identifier": m.get("Identifier"),
-                "frame_type": m.get("FrameType", 0),
-                "length": m.get("Length", 0),
-                "signal_count": len(m.get("signals", [])),
-                "active": db_id in _CYCLIC_STOP and not _CYCLIC_STOP[db_id].is_set(),
-            })
-    return {"messages": messages, "filename": _PDU_FILENAME}
+    return {"messages": _message_list(), "filename": Path(_PDU_FILENAME).name}
+
+@app.get("/api/pdu/buses")
+def api_pdu_buses(address: str = _DEFAULT_GW):
+    """Buses of the loaded database, the interfaces to choose from, and the one in use."""
+    if _PDU_DB is None:
+        raise HTTPException(status_code=404, detail="No PDU DB loaded")
+    try:
+        available = _gateway_ifaces(address)
+    except grpc.RpcError:
+        available = {"can": [], "eth": []}
+    kinds = {m.get("Bus", ""): _bus_kind(m) for m in _PDU_DB.messages()}
+    return {"buses": [{"bus": bus, "ifaces": available[kind], "iface": _iface_for_bus(bus, available[kind])}
+                      for bus, kind in sorted(kinds.items())]}
+
+class BusMapReq(BaseModel):
+    bus: str
+    iface: str              # "" = back to the automatic choice
+
+@app.put("/api/pdu/buses")
+def api_pdu_set_bus(req: BusMapReq):
+    bus_map = _load_state().get("bus_map", {})
+    bus_map.pop(req.bus, None)
+    if req.iface:
+        bus_map[req.bus] = req.iface
+    _save_state(bus_map=bus_map)
+    _IFACE_CACHE.clear()
+    return {"ok": True}
 
 class CyclicStartReq(BaseModel):
     gateway: str = _DEFAULT_GW
@@ -502,22 +485,13 @@ def api_pdu_cyclic_start(req: CyclicStartReq):
             continue
         if db_id in _CYCLIC_STOP and not _CYCLIC_STOP[db_id].is_set():
             continue
-        ev = threading.Event()
-        _CYCLIC_STOP[db_id] = ev
-        _CYCLIC_STATS[db_id] = {"count": 0}
-        if bt in ("CAN", "CANFD"):
-            t = threading.Thread(
-                target=_cyclic_can_sender,
-                args=(db_id, req.gateway, msg, cycle_ms),
-                daemon=True, name=f"cyclic-can-{db_id}"
-            )
-        else:
-            t = threading.Thread(
-                target=_cyclic_eth_sender,
-                args=(db_id, req.gateway, msg, cycle_ms),
-                daemon=True, name=f"cyclic-eth-{db_id}"
-            )
-        t.start()
+        _CYCLIC_STOP[db_id] = threading.Event()
+        _CYCLIC_STATS[db_id] = {"count": 0, "errors": 0, "last_error": ""}
+        threading.Thread(
+            target=_cyclic_sender,
+            args=(req.gateway, msg, cycle_ms / 1000.0, _CYCLIC_STOP[db_id], _CYCLIC_STATS[db_id]),
+            daemon=True, name=f"cyclic-{db_id}",
+        ).start()
         started.append(db_id)
     return {"ok": True, "started": started}
 
@@ -548,10 +522,7 @@ def api_pdu_cyclic_status():
     active = []
     for db_id, ev in _CYCLIC_STOP.items():
         if not ev.is_set():
-            active.append({
-                "db_id": db_id,
-                "count": _CYCLIC_STATS.get(db_id, {}).get("count", 0),
-            })
+            active.append({"db_id": db_id, **_CYCLIC_STATS[db_id]})
     return {"active": active}
 
 class PduSendReq(BaseModel):
@@ -568,32 +539,11 @@ def api_pdu_send(req: PduSendReq):
     bt = msg.get("BusType", "")
     if bt not in ("CAN", "CANFD", "ETH", "ETH_PDU"):
         raise HTTPException(400, f"Unsupported bus type: {bt}")
-    bus = _normalize_bus(msg.get("Bus", ""))
-    identifier = msg.get("Identifier", 0)
-    is_fd = bt == "CANFD"
-    frame_type = msg.get("FrameType", 0)
-    if frame_type == 1:
-        identifier |= 0x80000000
-    flags = _CANFD_FDF if is_fd else 0
-    if msg.get("BRS", False) and is_fd:
-        flags |= _CANFD_BRS
-    data = _build_frame_data(msg, db_id=req.db_id)
-    dlc = len(data)
+    _IFACE_CACHE.pop((req.gateway, msg.get("Bus", "")), None)
     try:
-        if bt in ("CAN", "CANFD"):
-            frame = _build_can_frame(identifier, data, bus, flags, dlc=dlc)
-            _client(req.gateway).frame.SendFrame(frame_pb2.SendFrameRequest(frame=frame))
-        else:
-            ethertype = msg.get("EtherType", 0x0800)
-            src_mac_raw = msg.get("SrcMAC", "")
-            dst_mac_raw = msg.get("DstMAC", "")
-            src_mac = _parse_hex_bytes(src_mac_raw) if src_mac_raw else b""
-            dst_mac = _parse_hex_bytes(dst_mac_raw) if dst_mac_raw else b""
-            frame = _build_eth_frame(ethertype, data, bus, src_mac, dst_mac)
-            _client(req.gateway).frame.SendFrame(frame_pb2.SendFrameRequest(frame=frame))
-        return {"ok": True, "db_id": req.db_id}
-    except Exception as e:
-        raise HTTPException(500, detail=str(e))
+        return {"ok": True, "db_id": req.db_id, "iface": _send_pdu_message(req.gateway, msg)}
+    except (PduSendError, ValueError) as e:
+        return {"ok": False, "db_id": req.db_id, "error": str(e)}
 
 # ── PDU signal / payload editing ──────────────────────────────────────────────
 @app.get("/api/pdu/messages/{db_id}")
@@ -649,8 +599,10 @@ def api_pdu_set_signal_value(db_id: int, signal_id: int, req: SignalValueReq):
     msg = _PDU_DB.by_id(db_id)
     if msg is None:
         raise HTTPException(404, f"Message {db_id} not found")
-    if not any(s.get("id") == signal_id for s in msg.get("signals", [])):
+    sig = next((s for s in msg.get("signals", []) if s.get("id") == signal_id), None)
+    if sig is None:
         raise HTTPException(404, f"Signal {signal_id} not found in message {db_id}")
+    _check_signal_value(sig, req.value)
     _SIGNAL_VALUES[(db_id, signal_id)] = req.value
     return {"ok": True}
 
@@ -1015,6 +967,7 @@ HTML = r"""<!DOCTYPE html>
 </div>
 <div id="main-area">
 <div id="pdu-messages-section">
+  <div class="pdu-toolbar" id="pdu-bus-map"></div>
   <div class="pdu-toolbar">
     <label>Messages</label>
     <span id="pdu-filename-label2" style="color:var(--green);font-size:10px;font-family:var(--mono)"></span>
@@ -1029,6 +982,7 @@ HTML = r"""<!DOCTYPE html>
   </div>
   <div class="pdu-toolbar" style="margin-top:4px">
     <span id="pdu-status"></span>
+    <span id="pdu-error" style="color:var(--red);font-size:11px;font-family:var(--mono)"></span>
     <span style="flex:1"></span>
     <button class="btn-pdu btn-pdu-start" id="btn-cyclic-start" onclick="startCyclicSend()">▶ Start Selected</button>
     <button class="btn-pdu btn-pdu-stop" id="btn-cyclic-stop" onclick="stopCyclicSend()" disabled>■ Stop Selected</button>
@@ -1178,7 +1132,7 @@ async function initGateway() {
 document.getElementById('gw-addr').addEventListener('change', e => {
   gateway = e.target.value.trim() || 'localhost:50051';
   document.getElementById('gw-badge').textContent = '● ' + gateway;
-  loadCanBuses(); loadEthIfaces(); loadSignals();
+  loadCanBuses(); loadEthIfaces(); loadSignals(); loadPduBuses();
 });
 // ── Interface / signal loaders ────────────────────────────────────────────────
 async function loadCanBuses() {
@@ -1265,7 +1219,8 @@ async function fetchPduFiles() {
     sel.innerHTML = '<option value="" disabled selected>Select DB file…</option>';
     for (const f of d.files) {
       const opt = document.createElement('option');
-      opt.value = f; opt.textContent = f;
+      opt.value = `${f.folder}/${f.filename}`; opt.textContent = f.filename; opt.title = f.folder_name;
+      if (d.files.some(o => o.folder !== f.folder)) opt.textContent += `  (${f.folder_name})`;
       sel.appendChild(opt);
     }
   } catch {}
@@ -1273,10 +1228,11 @@ async function fetchPduFiles() {
 
 async function importPduDb() {
   const sel = document.getElementById('pdu-file-select');
-  const filename = sel.value;
-  if (!filename) { alert('Select a PDU DB file first'); return; }
+  if (!sel.value) { alert('Select a PDU DB file first'); return; }
+  const slash = sel.value.indexOf('/');
+  const folder = sel.value.slice(0, slash), filename = sel.value.slice(slash + 1);
   try {
-    const r = await fetch(`/api/pdu/import?filename=${encodeURIComponent(filename)}`, { method: 'POST' });
+    const r = await fetch(`/api/pdu/import?folder=${folder}&filename=${encodeURIComponent(filename)}`, { method: 'POST' });
     const d = await r.json();
     if (!r.ok) { alert('Failed: ' + (d.detail || r.status)); return; }
     pduFilename = d.filename;
@@ -1284,10 +1240,40 @@ async function importPduDb() {
     document.getElementById('pdu-messages-section').classList.add('visible');
     document.getElementById('pdu-filename-label').textContent = '✓ ' + d.filename;
     document.getElementById('pdu-filename-label2').textContent = d.filename;
+    cyclicActiveIds = new Set(d.messages.filter(m => m.active).map(m => m.db_id));
+    showPduError('');
     renderPduList();
+    loadPduBuses();
     startCyclicPoll();
   } catch(e) { alert('Error: ' + e); }
 }
+
+// One dropdown per database bus: which gateway interface its messages go to.
+async function loadPduBuses() {
+  const el = document.getElementById('pdu-bus-map');
+  try {
+    const r = await fetch('/api/pdu/buses?address=' + encodeURIComponent(gateway));
+    if (!r.ok) return;
+    const d = await r.json();
+    el.innerHTML = '<label>Send on</label>' + d.buses.map(b => `
+      <span style="font-size:11px;font-family:var(--mono);color:${b.iface ? 'var(--text)' : 'var(--red)'}">${escHtml(b.bus)} →
+        <select data-bus="${escHtml(b.bus)}" onchange="setPduBus(this)">
+          <option value="">— select —</option>
+          ${b.ifaces.map(i => `<option ${i === b.iface ? 'selected' : ''}>${escHtml(i)}</option>`).join('')}
+        </select></span>`).join('') +
+      '<button class="btn-pdu-xs" title="Reload interfaces" onclick="loadPduBuses()">↺</button>';
+  } catch {}
+}
+
+async function setPduBus(sel) {
+  await fetch('/api/pdu/buses', {
+    method: 'PUT', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ bus: sel.dataset.bus, iface: sel.value }),
+  });
+  loadPduBuses();
+}
+
+function showPduError(text) { document.getElementById('pdu-error').textContent = text; }
 
 function renderPduList() {
   const el = document.getElementById('pdu-msg-list');
@@ -1510,20 +1496,22 @@ async function sendOnce(dbId) {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ gateway, db_id: dbId }),
     });
-    if (!r.ok) {
-      btn.className = 'btn-pdu-xs fail';
-      btn.textContent = '✗';
-      setTimeout(() => { btn.className = 'btn-pdu-xs'; btn.textContent = '↻'; }, 800);
-      return;
-    }
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || d.detail || r.status);
+    showPduError('');
     btn.className = 'btn-pdu-xs sent';
     btn.textContent = '✓';
-    setTimeout(() => { btn.className = 'btn-pdu-xs'; btn.textContent = '↻'; }, 800);
   } catch(e) {
+    showPduError(`${pduName(dbId)}: ${e.message}`);
     btn.className = 'btn-pdu-xs fail';
     btn.textContent = '✗';
-    setTimeout(() => { btn.className = 'btn-pdu-xs'; btn.textContent = '↻'; }, 800);
   }
+  setTimeout(() => { btn.className = 'btn-pdu-xs'; btn.textContent = '↻'; }, 800);
+}
+
+function pduName(dbId) {
+  const m = pduMessages.find(m => m.db_id === dbId);
+  return m ? m.name : 'DbId ' + dbId;
 }
 
 async function pollCyclicStatus() {
@@ -1540,6 +1528,9 @@ async function pollCyclicStatus() {
       cyclicActiveIds = newActive;
       renderPduList();
     }
+    const failing = d.active.filter(a => a.last_error);
+    if (failing.length) showPduError(`${failing.length} cyclic message(s) failing, ${pduName(failing[0].db_id)}: ${failing[0].last_error}`);
+    else if (d.active.length) showPduError('');
     // Refresh open detail rows
     pduOpenDetails.forEach(id => refreshPduDetail(id));
   } catch {}
@@ -1725,8 +1716,8 @@ pollGatewayHealth();
     const d = await r.json();
     if (d.filename) {
       const sel = document.getElementById('pdu-file-select');
-      sel.value = d.filename;
-      await importPduDb();
+      sel.value = `${d.folder}/${d.filename}`;
+      if (sel.value) await importPduDb();
     }
   } catch {}
 })();
@@ -1740,4 +1731,5 @@ def index():
 if __name__ == "__main__":
     print(f"BoAt Commander → http://{_BIND}:{_PORT}")
     print(f"Default gateway : {_DEFAULT_GW}")
+    print(f"PDU databases   : {', '.join(str(d) for d in _PDU_DIRS)}")
     uvicorn.run(app, host=_BIND, port=_PORT, log_level="warning")

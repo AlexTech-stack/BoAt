@@ -121,6 +121,23 @@ def _is_multicast_ip(ip: str) -> bool:
     return ip.startswith("ff") or ip.startswith("224.") or ip.startswith("23") and "." in ip and int(ip.split(".")[0]) in range(224, 240)
 
 
+def _parse_ip(ethertype: int, payload: bytes) -> tuple[int, str, str, bytes] | None:
+    """Split an IPv4 or IPv6 packet into (protocol, source, destination, L4 data).
+
+    None if it is neither, or too short. Both analysis stages use this, so that
+    they cannot disagree about which packets they understand (#134).
+    """
+    if ethertype == 0x0800 and len(payload) >= 20:
+        ihl = (payload[0] & 0x0F) * 4
+        if 20 <= ihl <= len(payload):
+            return (payload[9], socket.inet_ntoa(payload[12:16]), socket.inet_ntoa(payload[16:20]),
+                    payload[ihl:])
+    elif ethertype == 0x86DD and len(payload) >= 40:
+        return (payload[6], socket.inet_ntop(socket.AF_INET6, payload[8:24]),
+                socket.inet_ntop(socket.AF_INET6, payload[24:40]), payload[40:])
+    return None
+
+
 # ── AUTOSAR PDU-multiplex (SoAd PduHeader) detection ─────────────────────
 #
 # When AUTOSAR's SoAd (Socket Adaptor) is configured with PduHeaderEnable,
@@ -711,31 +728,12 @@ class EthTraceAnalyzer:
 
         result.ethertype_counts[ethertype] += 1
 
-        if ethertype == 0x0800:
-            self._process_ipv4(payload, frame.src_mac, vlan_id, frame.timestamp, result)
-        elif ethertype == 0x86DD:
-            self._process_ipv6(payload, frame.src_mac, vlan_id, frame.timestamp, result)
+        ip = _parse_ip(ethertype, payload)
+        if ip is not None:
+            proto, src_ip, dst_ip, l4 = ip
+            self._process_ip_common(l4, proto, src_ip, dst_ip, frame.src_mac, vlan_id, frame.timestamp, result)
         elif ethertype == 0x88F7:
             self._process_gptp(payload, frame.timestamp, result)
-
-    def _process_ipv4(self, payload: bytes, src_mac: bytes, vlan_id: int | None, ts: float, result: EthTraceAnalysis) -> None:
-        if len(payload) < 20:
-            return
-        ihl = (payload[0] & 0x0F) * 4
-        if ihl < 20 or len(payload) < ihl:
-            return
-        proto = payload[9]
-        src_ip = socket.inet_ntoa(payload[12:16])
-        dst_ip = socket.inet_ntoa(payload[16:20])
-        self._process_ip_common(payload[ihl:], proto, src_ip, dst_ip, src_mac, vlan_id, ts, result)
-
-    def _process_ipv6(self, payload: bytes, src_mac: bytes, vlan_id: int | None, ts: float, result: EthTraceAnalysis) -> None:
-        if len(payload) < 40:
-            return
-        proto = payload[6]
-        src_ip = socket.inet_ntop(socket.AF_INET6, payload[8:24])
-        dst_ip = socket.inet_ntop(socket.AF_INET6, payload[24:40])
-        self._process_ip_common(payload[40:], proto, src_ip, dst_ip, src_mac, vlan_id, ts, result)
 
     def _process_ip_common(
         self, l4: bytes, proto: int, src_ip: str, dst_ip: str, src_mac: bytes, vlan_id: int | None, ts: float,
@@ -1197,12 +1195,11 @@ class EthTraceAnalyzer:
                         payload = payload[4:]
                     else:
                         break
-                if ethertype != 0x86DD or len(payload) < 40 or payload[6] != 17:
+                ip = _parse_ip(ethertype, payload)
+                if ip is None:
                     continue
-                src_ip = socket.inet_ntop(socket.AF_INET6, payload[8:24])
-                dst_ip = socket.inet_ntop(socket.AF_INET6, payload[24:40])
-                l4 = payload[40:]
-                if len(l4) < 8:
+                proto, src_ip, dst_ip, l4 = ip
+                if proto != 17 or len(l4) < 8:
                     continue
                 sport = (l4[0] << 8) | l4[1]
                 dport = (l4[2] << 8) | l4[3]

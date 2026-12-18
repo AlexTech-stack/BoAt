@@ -5,6 +5,52 @@ verdict semantics are defined in [Structure.md](Structure.md). All tests operate
 from the **user's perspective** — CLI, gRPC via SDK, web UIs, tools, and the wire
 (`candump`/`tcpdump`) — against a running platform, with no internal mocking.
 
+## Before you start
+
+The suite can also be read as a tutorial: every case is a small, complete example with the exact
+commands and the result to expect. For a first tour, do the sets in the order of the table below and
+only the first two or three cases of each.
+
+**1. Build and install** (from the repository root; see the main [README](../README.md) for the
+toolchain):
+
+```bash
+cd boat-platform && cmake --preset debug && cmake --build --preset debug && cd ..
+pip install -e "./boat-platform/sdk/python[dev]" -e ./boat-platform/cli -r ui/requirements.txt
+python3 test/fixtures/make_fixtures.py
+```
+
+**2. Create the virtual interfaces** (gone after a reboot):
+
+```bash
+sudo modprobe vcan
+for i in vcan0 vcan1 vcan2 vcan3; do sudo ip link add $i type vcan; sudo ip link set $i up; done
+sudo ip link add veth0 type veth peer name veth1; sudo ip link set veth0 up; sudo ip link set veth1 up
+```
+
+**3. Allow raw Ethernet** (repeat after every build):
+
+```bash
+cmake --build boat-platform/build/debug --target setcap
+```
+
+**4. Open three terminals.** Unless a case says otherwise:
+
+| Terminal | Folder | Runs |
+|---|---|---|
+| 1 | `boat-platform/` | the gateway, started with `./build/debug/src/gateway/grpc_gateway/boat_gateway` and stopped with Ctrl+C |
+| 2 | repository root | the `boat ...` commands of the test steps |
+| 3 | any | `candump vcan0` to watch the bus |
+
+Good to know:
+
+- Settings are environment variables in front of the gateway command. Put a plugin configuration in
+  **single quotes**, otherwise the shell removes the quotes inside the JSON
+- `<id>` stands for a value that an earlier command printed
+- Wide tables are cut off in a small terminal; make it wider or put `COLUMNS=170` in front of the command
+- With kernel 7 or newer, `cansend` cannot send CAN FD frames on a default vcan (mtu 2060). Use
+  `boat frame send --bus-type canfd`, or an interface with `sudo ip link set <iface> mtu 72`
+
 ## TestSets with their own file
 
 | TestSet | File | Cases | Covers |
