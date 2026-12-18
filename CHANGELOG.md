@@ -30,7 +30,8 @@ The plugin ABI is versioned separately from the project; see
 - **A deleted scenario is really gone, and stored scenarios are listed after a restart (#123).**
   Deleting an unknown scenario returns `NOT_FOUND`.
 - **`boat sim watch` shows the tick advancing (#122)**, and `boat sim` prints state names
-  (`--json` keeps the numbers).
+  (`--json` keeps the numbers). Reading the simulation tick from the simulation, metrics and
+  trace services is no longer a data race with the ticking simulation.
 - **`boat frame subscribe` prints the time, MAC addresses, IPs and flags (#121)**, supports
   `--json`, and rejects unknown `--bus-types` instead of subscribing to everything.
 - **PDU database lookups by name no longer crash (#119)** in `python3 -m boat`, `boat db` and
