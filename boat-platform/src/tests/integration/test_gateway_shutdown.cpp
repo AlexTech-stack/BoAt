@@ -99,7 +99,12 @@ TEST_CASE("A second Ctrl+C ends boat_gateway at once", "[integration][shutdown]"
   const auto start = Clock::now();
   run.gateway.Signal(SIGINT);
   const int status = run.WaitForExit();
-  CHECK(Clock::now() - start < std::chrono::seconds(1));
+  // TSan sleeps for atexit_sleep_ms (default 1 s) inside _exit() itself, so
+  // the time says nothing there. The exit code still proves which path ran:
+  // a normal shutdown exits 0.
+  if (!BOAT_UNDER_SANITIZER) {
+    CHECK(Clock::now() - start < std::chrono::seconds(1));
+  }
   REQUIRE(WIFEXITED(status));
   CHECK(WEXITSTATUS(status) == 128 + SIGINT);
 }
