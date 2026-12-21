@@ -169,6 +169,10 @@ gRPC surface is still unauthenticated by default (`SECURITY.md`); these close ho
 
 ### Fixed
 
+- **`boat-cli` installs and starts on a clean environment with Typer 0.29+.** Typer 0.29
+  vendors Click instead of depending on it, but `boat_cli/main.py` imports `click` directly.
+  `boat-cli` now declares `click>=8.0` so `pip install ./boat-platform/cli` produces a
+  working `boat` command instead of `ModuleNotFoundError: No module named 'click'`.
 - **The Launcher Agent lists and adopts gateways whose binary has `cap_net_raw` (#136).** A
   gateway whose configuration is not readable is listed too, with the reason. An adopted
   gateway keeps plugins that were given with a relative path when the agent restarts it.
