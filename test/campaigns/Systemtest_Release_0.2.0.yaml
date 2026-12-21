@@ -598,23 +598,23 @@ results:
     verdict: OK
     notes: Adopt on managed row showed only Managed=No can be adopted; simulated agent error surfaced 'Adopt failed' warning; real Adopt turned external row into managed adopted-<pid> keeping pid/port/running; Stop killed adopted pid; Start spawned new pid 3090695 managed running same config
   - id: TC_Release_001_deb_install_and_contents
-    verdict: NOT_TESTED
-    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1 and CHANGELOG [0.2.0] is unreleased
+    verdict: OK
+    notes: 'v0.2.0-rc.1 packages: dpkg-deb Package=boat-platform Version=0.2.0 Architecture=amd64 Depends=''libc6 (>= 2.28), libstdc++6 (>= 8), libacl1''; apt install clean on Ubuntu 22.04 (Docker doc-exclude config disabled to mirror a real host); 15 files, no protobuf/Abseil/protoc; pdu_router and can_tp loaded from /usr/lib/boat/plugins; boat config show version 0.2.0; apt remove clean.'
   - id: TC_Release_002_rpm_install
-    verdict: NOT_TESTED
-    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1
+    verdict: OK
+    notes: 'v0.2.0-rc.1 RPM: rpm -qip Name=boat-platform Version=0.2.0 Release=1 Architecture=x86_64 License=Apache-2.0; dnf install succeeded on clean AlmaLinux 8; rpm -ql has the same 15 BoAt files as the deb plus 13 standard /usr/lib/.build-id RPM symlink entries; gateway started and loaded pdu_router/can_tp; boat config show version 0.2.0.'
   - id: TC_Release_003_tarball_on_old_distro
-    verdict: NOT_TESTED
-    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1
+    verdict: OK
+    notes: 'v0.2.0-rc.1 tar.gz on AlmaLinux 8 (glibc 2.28) and Debian 11: ldd shows only libc, libstdc++, libm, libgcc_s, libacl, libpthread/libdl/librt and no ''not found''; gateway started and printed ''gRPC server listening on 0.0.0.0:50051''.'
   - id: TC_Release_004_arm64_packages
-    verdict: NOT_TESTED
-    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1 and no arm64 host
+    verdict: OK
+    notes: 'v0.2.0-rc.1 arm64: tar bin/boat_gateway is ELF 64-bit LSB executable, ARM aarch64; boat-platform_0.2.0_arm64.deb installed on Ubuntu 22.04 arm64 under QEMU (Architecture arm64, 15 files); gateway with pdu_router and can_tp started; boat frame send 0x123 AABBCCDD appeared in candump on vcan0.'
   - id: TC_Release_005_container_image_multiarch
-    verdict: NOT_TESTED
-    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1 and no Docker on this machine
+    verdict: OK
+    notes: v0.2.0-rc.1 image manifest has linux/amd64 and linux/arm64; both docker run --platform outputs printed 'gRPC server listening on 0.0.0.0:50090' (arm64 no exec format error); /usr/share/doc/boat-platform lists LICENSE NOTICE THIRD_PARTY_NOTICES.md; :latest still equals v0.1.1 and differs from the rc tag, so the pre-release did not move :latest.
   - id: TC_Release_006_out_of_tree_plugin_builds_against_package
-    verdict: NOT_TESTED
-    notes: No 0.2.0 packages or image exist yet; latest GitHub release is v0.1.1
+    verdict: OK
+    notes: v0.2.0-rc.1 deb installed on Ubuntu 22.04; p.c including <boat/plugin.h> compiled with gcc -c and g++ -std=c++17 -x c++; probe_plugin.cpp built as a .so against only /usr/include/boat; gateway loaded it and 'boat plugin list' showed scope=node loaded=True.
   - id: TC_Release_007_version_consistency
-    verdict: NOT_TESTED
-    notes: No tagged v0.2.0 release/package to install; CHANGELOG marks [0.2.0] unreleased
+    verdict: OK
+    notes: 'SDK/CLI installed from tagged source (git archive v0.2.0-rc.1): packaged gateway ''boat config show'' reports version 0.2.0; pip show boat-py and boat-cli both 0.2.0; release title/tag BoAt v0.2.0-rc.1 / v0.2.0-rc.1 (prerelease of 0.2.0), all six package names read 0.2.0, CHANGELOG has dated ''## [0.2.0] — 2026-12-21'' and empty ''## [Unreleased]''. Initial rc dry run exposed boat-cli missing its direct click dependency under Typer 0.29.5; fixed in 3779a30 and re-verified on the rebuilt rc.1.'
