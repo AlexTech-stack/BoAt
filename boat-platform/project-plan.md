@@ -64,13 +64,17 @@ Built and in use:
   amd64 **and** arm64 packages and a per-architecture image, built natively on a glibc 2.28
   baseline ([#56](https://github.com/AlexTech-stack/BoAt/pull/56)).
 
-Test baseline for `v0.2.0` (2026-11-23): **296 C++ cases**, 100% passing in debug, release,
-ASan and TSan with `BOAT_HIL_ENABLED=1` on vcan0 (7 HIL cases skip without it), and **691
-Python cases passing**. The manual system TestSuite (`test/`) has 201 cases.
+Test baseline for `v0.2.0` (2026-12-21): **308 C++ cases**, 100% passing in debug with
+`BOAT_HIL_ENABLED=1` on vcan0 (10 HIL cases skip without it) and in CI's debug, ASan and TSan
+jobs, and **832 Python cases passing**. The manual system TestSuite (`test/`) has 205 cases;
+the 0.2.0 campaign (`test/campaigns/Systemtest_Release_0.2.0.yaml`) records 194 OK, 0 NOK and
+11 not run: the AI and E2E cases, the unimplemented `boat replay from-events` (#139), and the 7
+release cases, which need the published packages.
 
-The pipeline is **green**, TSan included. The [v0.2.0 milestone](https://github.com/AlexTech-stack/BoAt/milestone/1)
-stays open for a consumer-reported defect and the documentation items below, but nothing on
-`master` is red.
+The pipeline is **green**, TSan included, and the
+[v0.2.0 milestone](https://github.com/AlexTech-stack/BoAt/milestone/1) has no open issues
+left. Its last two, the missing tests for `admin_gui/`, `tools/`, `nodes/` and `demo/` (#17) and
+`from-events` (#139), moved to v0.3.0.
 
 ## Roadmap
 

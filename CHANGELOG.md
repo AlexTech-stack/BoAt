@@ -11,81 +11,7 @@ The plugin ABI is versioned separately from the project; see
 
 ## [Unreleased]
 
-### Fixed
-
-- **The Launcher Agent lists and adopts gateways whose binary has `cap_net_raw` (#136).** A
-  gateway whose configuration is not readable is listed too, with the reason. An adopted
-  gateway keeps plugins that were given with a relative path when the agent restarts it.
-- **Admin GUI:** the equivalent command line works in a shell, and quoted lines can be pasted
-  (#137); selecting a test manifest preselects its environment (#142).
-- **The CLI prints one error line for TLS configuration errors and damaged trace files (#138)**
-  instead of a Python traceback.
-- **Control panel:** a node's output appears while the node is running (#140).
-- **`dbc2boatjson.py` converts DBC comments (#141)** and no longer crashes on node comments.
-- **A veth pair is recognized by its type, not its name (#143)**, so it can be deleted in the
-  Admin GUI whatever it is called.
-- **The gateway stops on Ctrl+C/SIGTERM while clients are connected (#133).** It used to wait
-  for their streams to end and kept sending on the bus meanwhile. Ticking now stops first and
-  open streams are closed after 2 s; a second Ctrl+C exits at once.
-- **A deleted scenario is really gone, and stored scenarios are listed after a restart (#123).**
-  Deleting an unknown scenario returns `NOT_FOUND`.
-- **`boat sim watch` shows the tick advancing (#122)**, and `boat sim` prints state names
-  (`--json` keeps the numbers). Reading the simulation tick from the simulation, metrics and
-  trace services is no longer a data race with the ticking simulation.
-- **`boat frame subscribe` prints the time, MAC addresses, IPs and flags (#121)**, supports
-  `--json`, and rejects unknown `--bus-types` instead of subscribing to everything.
-- **PDU database lookups by name no longer crash (#119)** in `python3 -m boat`, `boat db` and
-  `boat pdu --msg`. `--db-bus` selects a message whose name exists on several buses.
-- **PDU Editor: editing a field no longer deletes the message's signals (#129)**, and the byte
-  order is stored as a number (#130). Validation lists all errors and warns about overlapping
-  signals; saving an invalid database asks first.
-- **Commander:** correct Motorola and multiplexed signals (#132), 29-bit IDs, an interface per
-  database bus and visible errors (#124), and `BOAT_CMD_PDU_DIRS` (#125).
-- **Dashboard:** no lost frames (#126), highlighted CAN drop and error counters (#128).
-- **Debug inspector:** calls are visible by default (#127).
-- **Launcher:** opening the page no longer creates interfaces (#131).
-- **Eth Analyzer:** the AUTOSAR PDU stage also reads IPv4 (#134).
-- **Scheduled signal faults are actually applied.** `SimulationContext` now attaches
-  its `FaultInjector` to the `SignalRouter`; previously only the gateway integration
-  test wired the two together, so `boat fault inject` recorded and listed faults but
-  never applied one to a routed signal (including the seeded `noise` stream).
-- **Scenario validation reports semantic problems and clear structural errors.**
-  `boat scenario validate` now flags duplicate signal ids, faults that target an
-  undeclared signal, and plugin `.so` paths that do not exist; a missing required
-  field reports `missing required field '<name>'` instead of `map::at`.
-- **A `raw:` Ethernet interface without `CAP_NET_RAW` says how to fix it.** Startup used
-  to print only "check permissions / interface name"; it now names `CAP_NET_RAW`, prints
-  the exact `sudo setcap cap_net_raw+ep <path>` for the running binary, and warns that a
-  rebuild drops the capability. A missing interface (`ENODEV`) is reported as such.
-
-### Added
-
-- Streaming CLI commands (`frame subscribe`, `metrics watch`, `pdu subscribe`,
-  `can-tp subscribe`, `can-tp subscribe-errors`) reconnect for up to 60 s when the gateway goes
-  away; `--reconnect-timeout 0` exits at once as before. SDK clients reconnect within about 2 s.
-- Opt-in `setcap` build target (`cmake --build --preset <preset> --target setcap`) that
-  grants `CAP_NET_RAW` to the built gateway. It is not part of the default build, so a
-  normal build never prompts for sudo.
-
-### Changed — system-test suite
-
-- Results are recorded per campaign in `test/campaigns/*.yaml` instead of in the test
-  descriptions. `tools/test_report.py` records, reviews and reports them; see
-  `tools/TEST_REPORT_HOWTO.md`.
-- `python3 test/fixtures/make_fixtures.py` creates every input file the cases need and puts
-  working copies where the web tools can open them.
-- Corrected test cases that asserted features the platform does not have:
-  `TC_PDU_010` is now an E2E *metadata* round-trip (runtime E2E is tracked in
-  `backlog/pdu_e2e.md`); `TC_Simulation_006/007` now exercise the real determinism
-  guarantee over seeded signal events.
-- The Ethernet, Replay, Recording and Gateway sets now start the gateway with
-  `BOAT_ETH_INTERFACES=raw:veth0`. A bare `veth0` is the UDP-multicast virtual driver and
-  never reaches the veth link, so the cases that watch `tcpdump -i veth1` or inject on
-  `veth1` could not pass.
-- `frame_meta_plugin` takes a `buses` config so a CAN-only instance can prove
-  pre-filtered dispatch; `TC_Gateway_006` uses the actual previous-ABI fixture.
-
-## [0.2.0] — unreleased
+## [0.2.0] — 2026-12-21
 
 The "green and honest" release: the
 [v0.2.0 milestone](https://github.com/AlexTech-stack/BoAt/milestone/1). Bounded and observable
@@ -108,9 +34,17 @@ non-Ubuntu distributions.
   `[A-Za-z0-9._-]+`; the TCP plugin's `retry_ms` is now only the initial RTO.
 - **The TCP plugin is experimental** (#117): nothing outside the unit tests can open a
   connection yet.
+- **`boat replay from-events` is not implemented** (#139). It used to report the replay as
+  accepted and send nothing; it now says that it is not implemented.
 
 ### Added
 
+- Streaming CLI commands (`frame subscribe`, `metrics watch`, `pdu subscribe`,
+  `can-tp subscribe`, `can-tp subscribe-errors`) reconnect for up to 60 s when the gateway goes
+  away; `--reconnect-timeout 0` exits at once as before. SDK clients reconnect within about 2 s.
+- Opt-in `setcap` build target (`cmake --build --preset <preset> --target setcap`) that
+  grants `CAP_NET_RAW` to the built gateway. It is not part of the default build, so a
+  normal build never prompts for sudo.
 - **TCP state-machine tests and RFC 6298 adaptive RTO (#37, #36).**
   `boat_unit_tcp_state` drives the plugin through synthetic Ethernet frames without
   sockets (passive open, checksum rejection, data/FIN transitions, RST-in-SYN_RCVD,
@@ -235,6 +169,50 @@ gRPC surface is still unauthenticated by default (`SECURITY.md`); these close ho
 
 ### Fixed
 
+- **The Launcher Agent lists and adopts gateways whose binary has `cap_net_raw` (#136).** A
+  gateway whose configuration is not readable is listed too, with the reason. An adopted
+  gateway keeps plugins that were given with a relative path when the agent restarts it.
+- **Admin GUI:** the equivalent command line works in a shell, and quoted lines can be pasted
+  (#137); selecting a test manifest preselects its environment (#142).
+- **The CLI prints one error line for TLS configuration errors and damaged trace files (#138)**
+  instead of a Python traceback.
+- **Control panel:** a node's output appears while the node is running (#140).
+- **`dbc2boatjson.py` converts DBC comments (#141)** and no longer crashes on node comments.
+- **A veth pair is recognized by its type, not its name (#143)**, so it can be deleted in the
+  Admin GUI whatever it is called.
+- **The gateway stops on Ctrl+C/SIGTERM while clients are connected (#133).** It used to wait
+  for their streams to end and kept sending on the bus meanwhile. Ticking now stops first and
+  open streams are closed after 2 s; a second Ctrl+C exits at once.
+- **A deleted scenario is really gone, and stored scenarios are listed after a restart (#123).**
+  Deleting an unknown scenario returns `NOT_FOUND`.
+- **`boat sim watch` shows the tick advancing (#122)**, and `boat sim` prints state names
+  (`--json` keeps the numbers). Reading the simulation tick from the simulation, metrics and
+  trace services is no longer a data race with the ticking simulation.
+- **`boat frame subscribe` prints the time, MAC addresses, IPs and flags (#121)**, supports
+  `--json`, and rejects unknown `--bus-types` instead of subscribing to everything.
+- **PDU database lookups by name no longer crash (#119)** in `python3 -m boat`, `boat db` and
+  `boat pdu --msg`. `--db-bus` selects a message whose name exists on several buses.
+- **PDU Editor: editing a field no longer deletes the message's signals (#129)**, and the byte
+  order is stored as a number (#130). Validation lists all errors and warns about overlapping
+  signals; saving an invalid database asks first.
+- **Commander:** correct Motorola and multiplexed signals (#132), 29-bit IDs, an interface per
+  database bus and visible errors (#124), and `BOAT_CMD_PDU_DIRS` (#125).
+- **Dashboard:** no lost frames (#126), highlighted CAN drop and error counters (#128).
+- **Debug inspector:** calls are visible by default (#127).
+- **Launcher:** opening the page no longer creates interfaces (#131).
+- **Eth Analyzer:** the AUTOSAR PDU stage also reads IPv4 (#134).
+- **Scheduled signal faults are actually applied.** `SimulationContext` now attaches
+  its `FaultInjector` to the `SignalRouter`; previously only the gateway integration
+  test wired the two together, so `boat fault inject` recorded and listed faults but
+  never applied one to a routed signal (including the seeded `noise` stream).
+- **Scenario validation reports semantic problems and clear structural errors.**
+  `boat scenario validate` now flags duplicate signal ids, faults that target an
+  undeclared signal, and plugin `.so` paths that do not exist; a missing required
+  field reports `missing required field '<name>'` instead of `map::at`.
+- **A `raw:` Ethernet interface without `CAP_NET_RAW` says how to fix it.** Startup used
+  to print only "check permissions / interface name"; it now names `CAP_NET_RAW`, prints
+  the exact `sudo setcap cap_net_raw+ep <path>` for the running binary, and warns that a
+  rebuild drops the capability. A missing interface (`ENODEV`) is reported as such.
 - **Resuming a paused replay no longer bursts** (#77). `Resume()` left the replay anchor where
   it was, so every record that came due during the pause went out on the first tick after
   resume. The anchor now shifts by the pause duration, measured from the first tick observed
@@ -523,6 +501,24 @@ gRPC surface is still unauthenticated by default (`SECURITY.md`); these close ho
   from caller-supplied paths), so that is no longer the default. A federated admin setup that
   administers this host from another machine must start the agent with
   `BOAT_AGENT_BIND=0.0.0.0`, on a trusted network; `SECURITY.md` names the exposure.
+
+### Changed — system-test suite
+
+- Results are recorded per campaign in `test/campaigns/*.yaml` instead of in the test
+  descriptions. `tools/test_report.py` records, reviews and reports them; see
+  `tools/TEST_REPORT_HOWTO.md`.
+- `python3 test/fixtures/make_fixtures.py` creates every input file the cases need and puts
+  working copies where the web tools can open them.
+- Corrected test cases that asserted features the platform does not have:
+  `TC_PDU_010` is now an E2E *metadata* round-trip (runtime E2E is tracked in
+  `backlog/pdu_e2e.md`); `TC_Simulation_006/007` now exercise the real determinism
+  guarantee over seeded signal events.
+- The Ethernet, Replay, Recording and Gateway sets now start the gateway with
+  `BOAT_ETH_INTERFACES=raw:veth0`. A bare `veth0` is the UDP-multicast virtual driver and
+  never reaches the veth link, so the cases that watch `tcpdump -i veth1` or inject on
+  `veth1` could not pass.
+- `frame_meta_plugin` takes a `buses` config so a CAN-only instance can prove
+  pre-filtered dispatch; `TC_Gateway_006` uses the actual previous-ABI fixture.
 
 ### Removed
 

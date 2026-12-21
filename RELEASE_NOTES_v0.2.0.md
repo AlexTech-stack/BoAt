@@ -31,6 +31,12 @@ one **breaking** change, to the launcher agent's default bind address; see *Upgr
 - **Measured performance.** `boat_benchmark` plus a committed baseline: ~0.3M frames/s on the
   real vcan0 path and ~2.1M frames/s on the synthetic core path. The ≤1 ms tick claim is now
   scoped as an idle p99 soft-real-time target (`docs/performance-baseline.md`).
+- **A manual system test that is part of the repository.** 205 cases in `test/*.md` cover the
+  gateway, CLI, web tools and Admin GUI on vcan, veth and real CAN hardware, and their results
+  are recorded per release in `test/campaigns/`. The runs for this release found 24 defects,
+  among them a gateway that would not stop while a client was connected and a PDU Editor that
+  deleted signals. 22 are fixed and were retested; the other two are listed under
+  *Known issues*.
 
 ### Security
 
@@ -59,7 +65,15 @@ four are fixed. The gRPC API is still **unauthenticated by default**; see `SECUR
   `TraceReplayer(tcp_plugin_path=...)` raises `NotImplementedError`.
 - **SDK/CLI:** install both at 0.2.0; `boat-cli` now requires `boat-py>=0.2.0`.
 
+### Known issues
+
+- `boat replay from-events` is not implemented (#139). It used to report success and send
+  nothing; it now says that it is not implemented.
+- A replay started without a stream (`boat replay start`) logs false "backlog full" drops, and a
+  stream started afterwards first receives that replay's leftover events (#120). The frames on
+  the bus are not affected.
+
 ---
 
-Full list of changes: [CHANGELOG.md § 0.2.0](https://github.com/AlexTech-stack/BoAt/blob/v0.2.0/CHANGELOG.md#020--2026-mm-dd).
+Full list of changes: [CHANGELOG.md § 0.2.0](https://github.com/AlexTech-stack/BoAt/blob/v0.2.0/CHANGELOG.md#020--2026-12-21).
 Compare: [v0.1.1...v0.2.0](https://github.com/AlexTech-stack/BoAt/compare/v0.1.1...v0.2.0).
