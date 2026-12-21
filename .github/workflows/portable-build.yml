@@ -52,7 +52,7 @@ jobs:
         # --shm-size: iceoryx2 uses /dev/shm, and Docker's default is 64 MB.
         run: |
           docker run --rm --shm-size=1g -v "$PWD":/src -w /src -e OWNER="$(id -u):$(id -g)" boat-build sh -ec '
-            trap "chown -R \$OWNER build" EXIT
+            trap "chown -R \$OWNER /src/build" EXIT
             cmake --preset release
             cmake --build --preset release
             ctest --preset release
