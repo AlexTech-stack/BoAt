@@ -59,22 +59,25 @@ Built and in use:
   generated-doc sync checks, ASan, TSan, coverage, a determinism check under CPU
   oversubscription, a vcan HIL smoke test, and native amd64 + arm64 portable builds that
   also produce the multi-arch container image.
-- **Releases** — `v0.1.0` and `v0.1.1` tagged; TGZ, DEB and RPM packages verified by name,
-  version and content, and attached to the release. `v0.2.0` is the first release to ship
-  amd64 **and** arm64 packages and a per-architecture image, built natively on a glibc 2.28
-  baseline ([#56](https://github.com/AlexTech-stack/BoAt/pull/56)).
+- **Releases** — `v0.1.0`, `v0.1.1` and `v0.2.0` tagged; TGZ, DEB and RPM packages verified by
+  name, version and content, and attached to the release. `v0.2.0` (2026-12-21) is the first
+  release to ship amd64 **and** arm64 packages and a per-architecture image, built natively on a
+  glibc 2.28 baseline ([#56](https://github.com/AlexTech-stack/BoAt/pull/56)). It was preceded by
+  a `v0.2.0-rc.1` pre-release that exercised the release workflow end to end.
 
 Test baseline for `v0.2.0` (2026-12-21): **308 C++ cases**, 100% passing in debug with
 `BOAT_HIL_ENABLED=1` on vcan0 (10 HIL cases skip without it) and in CI's debug, ASan and TSan
 jobs, and **832 Python cases passing**. The manual system TestSuite (`test/`) has 205 cases;
-the 0.2.0 campaign (`test/campaigns/Systemtest_Release_0.2.0.yaml`) records 194 OK, 0 NOK and
-11 not run: the AI and E2E cases, the unimplemented `boat replay from-events` (#139), and the 7
-release cases, which need the published packages.
+the 0.2.0 campaign (`test/campaigns/Systemtest_Release_0.2.0.yaml`) records 201 OK, 0 NOK and
+4 not run: the two AI cases, the E2E case, and the unimplemented `boat replay from-events`
+(#139). The 7 release cases ran against the `v0.2.0-rc.1` packages and image; the image and
+version-consistency cases were rechecked on the published `v0.2.0` release, which was built from
+the same code.
 
 The pipeline is **green**, TSan included, and the
-[v0.2.0 milestone](https://github.com/AlexTech-stack/BoAt/milestone/1) has no open issues
-left. Its last two, the missing tests for `admin_gui/`, `tools/`, `nodes/` and `demo/` (#17) and
-`from-events` (#139), moved to v0.3.0.
+[v0.2.0 milestone](https://github.com/AlexTech-stack/BoAt/milestone/1) is closed with all 32
+issues done. Its last two open ones, the missing tests for `admin_gui/`, `tools/`, `nodes/`
+and `demo/` (#17) and `from-events` (#139), moved to v0.3.0.
 
 ## Roadmap
 
@@ -87,7 +90,7 @@ are what remain.
 
 | Milestone | Means | Entry condition for |
 |---|---|---|
-| [**v0.2.0** — Green and honest](https://github.com/AlexTech-stack/BoAt/milestone/1) | Every CI job green on `master`; consumer-reported bugs closed; no published claim that is not backed by a test | inviting outside contributors |
+| [**v0.2.0** — Green and honest](https://github.com/AlexTech-stack/BoAt/milestone/1) (released 2026-12-21) | Every CI job green on `master`; consumer-reported bugs closed; no published claim that is not backed by a test | inviting outside contributors |
 | [**v0.3.0** — Measured](https://github.com/AlexTech-stack/BoAt/milestone/2) | The unmeasured non-functional requirements are either verified by a committed benchmark or retired | making any performance claim |
 | [**v0.4.0** — Robust under failure](https://github.com/AlexTech-stack/BoAt/milestone/3) | Plugin crash containment and the synchronous event-store write path; the bus-health, overflow-visibility and gRPC-backpressure items closed in October 2026 | third-party plugins and unattended benches |
 | [**v1.0.0** — Stable surfaces](https://github.com/AlexTech-stack/BoAt/milestone/4) | A stability commitment for the gRPC API and the C plugin ABI, with a deprecation policy | out-of-tree consumers depending on either |
