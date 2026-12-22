@@ -130,6 +130,18 @@ jobs:
             echo "::error::docs/api/protobuf-definitions.md is stale; run tools/gen_proto_docs.py and commit the result."
             exit 1
           fi
+      - name: Install PyYAML for the system-test report check
+        run: python3 -m pip install --user pyyaml
+      - name: Fail if a published system-test report is stale
+        # test/campaigns/*.md, the run index in test/README.md and the
+        # "Latest manual system test" line in README.md are generated from the
+        # campaign YAML. A changed verdict, a new campaign or a renamed case
+        # must be republished, or GitHub shows results the record does not have.
+        run: |
+          if ! python3 tools/test_report.py publish --check; then
+            echo "::error::A system-test report is stale; run 'python3 tools/test_report.py publish' and commit the result."
+            exit 1
+          fi
 
   asan-build:
     runs-on: ubuntu-22.04

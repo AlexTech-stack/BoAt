@@ -74,7 +74,7 @@ CROSS_CUTTING_HEADING_RE = re.compile(
 )
 CROSS_CUTTING_ROW_RE = re.compile(r"(?m)^\|\s*\[([^\]]+)\]\s*\|")
 
-NON_DEFINITION_FILES = {"Structure.md", "TestSuite.md"}
+NON_DEFINITION_FILES = {"README.md", "Structure.md", "TestSuite.md"}
 
 NO_INTRO = "This TestSet has no description or common preconditions."
 
@@ -548,69 +548,294 @@ def summary_lines(definitions: list[Definition], campaign: Campaign) -> list[str
     return lines
 
 
-def render_markdown(definitions: list[Definition], campaign: Campaign) -> str:
-    agg = aggregate(definitions, campaign)
+VERDICT_ICONS = {"OK": "✅", "NOK": "❌", "INCONCLUSIVE": "⚠️", "NOT_TESTED": "⏭️"}
+VERDICT_LABELS = {"OK": "OK", "NOK": "NOK", "INCONCLUSIVE": "Inconclusive", "NOT_TESTED": "Not tested"}
+NOT_RECORDED = "NOT_RECORDED"  # display-only: a defined case with no result in the campaign
+VERDICT_ICONS[NOT_RECORDED] = "⬜"
+VERDICT_LABELS[NOT_RECORDED] = "Not recorded"
+
+# A run with this many not-tested/not-recorded cases or fewer lists them
+# expanded at the top of the report; more are folded away.
+EXPANDED_SKIP_LIMIT = 10
+
+_CODE_SPAN_RE = re.compile(r"(`+)(.+?)(?<!`)\1(?!`)", re.S)
+_LIST_ITEM_RE = re.compile(r"([-*+]|\d+[.)])\s")
+_EDGE_UNDERSCORE_RE = re.compile(r"(?<!\w)_|_(?!\w)")
+
+
+def _md_plain(text: str) -> str:
+    """Escape text outside code spans so GitHub shows it literally in a table cell.
+
+    ``|`` would end the cell, ``<...>`` would be dropped as an HTML tag, and
+    ``*``/``~``/edge ``_`` pairs would turn into emphasis or strikethrough.
+    Underscores inside words (``frame_meta``) are left alone: GFM never treats
+    them as emphasis, and escaping them would make the raw file unreadable.
+    """
+    text = text.replace("\\", "\\\\")
+    for char in "|*~[]`":
+        text = text.replace(char, "\\" + char)
+    text = _EDGE_UNDERSCORE_RE.sub(r"\\_", text)
+    return text.replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _md_inline(text: str) -> str:
+    """One line of notes as table-cell Markdown, keeping `code spans` intact."""
+    out: list[str] = []
+    pos = 0
+    for m in _CODE_SPAN_RE.finditer(text):
+        out.append(_md_plain(text[pos:m.start()]))
+        # Inside a code span only the pipe needs escaping (GFM splits cells
+        # before it parses code spans, and honours \| there).
+        out.append(m.group(0).replace("|", "\\|"))
+        pos = m.end()
+    out.append(_md_plain(text[pos:]))
+    return "".join(out)
+
+
+def md_cell(text: str) -> str:
+    """Free-text notes as the content of one Markdown table cell.
+
+    Notes are often wrapped YAML prose: single line breaks are soft and become
+    spaces, blank lines separate paragraphs, and list items keep their own line.
+    """
+    blocks: list[str] = []
+    for para in re.split(r"\n\s*\n", text.strip()):
+        segments: list[str] = []
+        current: list[str] = []
+        for raw in para.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            if current and _LIST_ITEM_RE.match(line):
+                segments.append(" ".join(current))
+                current = []
+            current.append(line)
+        if current:
+            segments.append(" ".join(current))
+        if segments:
+            blocks.append("<br>".join(_md_inline(s) for s in segments))
+    return "<br><br>".join(blocks)
+
+
+def case_label(test_id: str) -> tuple[str, str]:
+    """``TC_Gateway_001_start_with_vcan`` -> ``("TC_Gateway_001", "start with vcan")``."""
+    parts = test_id.split("_", 3)
+    if len(parts) == 4 and parts[0] == "TC" and parts[2].isdigit():
+        return "_".join(parts[:3]), parts[3].replace("_", " ")
+    return test_id, ""
+
+
+def case_anchor(test_id: str) -> str:
+    """GitHub's anchor for a ``### TC_...`` heading: lowercased, underscores kept."""
+    return test_id.lower()
+
+
+def _cases(n: int) -> str:
+    return f"{n} case" if n == 1 else f"{n} cases"
+
+
+def relative_href(target: Path, base_dir: Path) -> str:
+    return Path(os.path.relpath(target, base_dir)).as_posix()
+
+
+def _verdict_text(verdict: str) -> str:
+    return f"{VERDICT_ICONS.get(verdict, '')} {VERDICT_LABELS.get(verdict, verdict)}".strip()
+
+
+def campaign_totals(definitions: list[Definition], campaign: Campaign) -> dict[str, int]:
+    """Counts over the defined cases only, plus results that match no definition."""
     recorded = campaign.by_id()
-    out: list[str] = [f"# System Test Campaign: {campaign.name}", ""]
-    meta = [f"- **Date:** {campaign.date or 'not set'}"]
-    if campaign.product_version:
-        meta.append(f"- **Product version:** {campaign.product_version}")
-    if campaign.operator:
-        meta.append(f"- **Operator:** {campaign.operator}")
-    if campaign.environment:
-        meta.append(f"- **Environment:** {campaign.environment}")
-    out.extend(meta)
-    if campaign.note:
-        out.extend(["", campaign.note])
-    out.extend(
-        [
-            "",
-            "## Summary",
-            "",
-            "| Verdict | Count |",
-            "|---|---:|",
-        ]
-    )
-    for v in VERDICTS:
-        out.append(f"| {v} | {agg['verdicts'].get(v, 0)} |")
-    out.append(f"| **Recorded** | {agg['recorded']}/{agg['total']} |")
-    if agg["missing"]:
-        out.append(f"| **Missing** | {agg['missing']} |")
-    if agg["orphans"]:
-        out.append(f"| **Orphans** | {len(agg['orphans'])} |")
+    totals = {v: 0 for v in (*VERDICTS, NOT_RECORDED)}
+    for d in definitions:
+        r = recorded.get(d.id)
+        key = r.verdict if r is not None else NOT_RECORDED
+        totals[key] = totals.get(key, 0) + 1
+    def_ids = {d.id for d in definitions}
+    totals["cases"] = len(definitions)
+    totals["orphans"] = sum(1 for r in campaign.results if r.id not in def_ids)
+    return totals
 
-    out.extend(["", "## Per TestSet", "", "| TestSet | Cases | OK | NOK | INCONCLUSIVE | NOT_TESTED | Missing |", "|---|---:|---:|---:|---:|---:|---:|"])
-    for set_name, row in agg["per_set"].items():
+
+def _verdict_breakdown(counts: dict[str, int], *, with_zero: tuple[str, ...] = ()) -> str:
+    """``201 ✅ OK · 4 ⏭️ Not tested`` -- non-zero verdicts plus the ones in with_zero."""
+    parts = []
+    for v in (*VERDICTS, NOT_RECORDED):
+        n = counts.get(v, 0)
+        if n or v in with_zero:
+            parts.append(f"{n} {VERDICT_ICONS[v]} {VERDICT_LABELS[v]}")
+    return " · ".join(parts)
+
+
+def campaign_title(campaign: Campaign) -> str:
+    """``BoAt 0.2.0, run on 2026-12-18`` -- or the campaign name when no version is set."""
+    title = f"BoAt {campaign.product_version}" if campaign.product_version else campaign.name
+    return f"{title}, run on {campaign.date}" if campaign.date else title
+
+
+def render_markdown(
+    definitions: list[Definition],
+    campaign: Campaign,
+    *,
+    tests_href: Optional[str] = None,
+    source_href: Optional[str] = None,
+) -> str:
+    """The readable report of one campaign, as GitHub-flavoured Markdown.
+
+    ``tests_href`` is the relative path from where the report will live to the
+    TestSet files; with it, every case links to its definition (preconditions,
+    steps, expected). ``source_href`` links the campaign YAML the report is
+    generated from. Both are optional, so the report also works on stdout.
+    Output depends only on its inputs (no timestamps), so a committed report
+    can be checked for drift by rendering it again.
+    """
+    recorded = campaign.by_id()
+    totals = campaign_totals(definitions, campaign)
+
+    def case_cell(test_id: str, file: Optional[str]) -> str:
+        short, title = case_label(test_id)
+        if tests_href is not None and file:
+            short = f"[{short}]({tests_href}/{file}#{case_anchor(test_id)})"
+        return f"{short}<br>{_md_inline(title)}" if title else short
+
+    def set_cell(set_name: str, file: str) -> str:
+        if tests_href is not None:
+            return f"[{set_name}]({tests_href}/{file})"
+        return set_name
+
+    out: list[str] = []
+    if source_href:
         out.append(
-            f"| {set_name} | {row['cases']} | "
-            + " | ".join(str(row.get("verdict_" + v, 0)) for v in VERDICTS)
-            + f" | {row['missing']} |"
+            f"<!-- Generated by tools/test_report.py from {source_href}. Do not edit: "
+            "change the YAML and run `python3 tools/test_report.py publish`. -->"
         )
+        out.append("")
+    out.extend([f"# System test: {campaign.name}", ""])
 
-    non_ok = [r for r in campaign.results if r.verdict != PASSING]
-    if non_ok:
-        out.extend(["", "## Non-OK cases", ""])
-        for r in non_ok:
-            out.append(f"- **{r.id}** — {r.verdict}")
-            if r.notes:
-                for line in r.notes.splitlines():
-                    out.append(f"  {line}")
+    meta = []
+    if campaign.product_version:
+        meta.append(f"**BoAt {campaign.product_version}**")
+    meta.append(f"run on {campaign.date}" if campaign.date else "no date recorded")
+    if campaign.operator:
+        meta.append(f"operator: {campaign.operator}")
+    out.append(" · ".join(meta))
+    if campaign.environment:
+        out.extend(["", f"**Environment:** {md_cell(campaign.environment)}"])
+    out.append("")
+
+    passed = totals["OK"]
+    headline = f"**{passed} of {_cases(totals['cases'])} {VERDICT_ICONS['OK']} OK**"
+    rest = {v: totals[v] for v in (*VERDICTS, NOT_RECORDED) if v != "OK"}
+    breakdown = _verdict_breakdown(rest, with_zero=("NOK",))
+    out.append(f"{headline} · {breakdown}" if breakdown else headline)
+    if totals["orphans"]:
+        out[-1] += f" · {totals['orphans']} result(s) without a definition"
+    out.append("")
+
+    if campaign.note:
+        out.extend([md_cell(campaign.note), ""])
+
+    intro = (
+        "A manual run of the system test suite: each case was carried out by hand against "
+        "a running BoAt, and its verdict and observations were recorded."
+    )
+    if tests_href is not None:
+        intro += (
+            f" Each case links to its preconditions, steps and expected result in "
+            f"[`test/`]({tests_href}/)."
+        )
+    if source_href:
+        intro += (
+            f" The record is [`{Path(source_href).name}`]({source_href}); "
+            "this page is generated from it."
+        )
+    out.extend([intro, ""])
+
+    # Per-TestSet summary, in suite order.
+    sets: dict[str, list[Definition]] = {}
+    for d in definitions:
+        sets.setdefault(d.set_name, []).append(d)
+    show_missing = totals[NOT_RECORDED] > 0
+    columns = [v for v in VERDICTS] + ([NOT_RECORDED] if show_missing else [])
+    out.extend(["## Summary by TestSet", ""])
+    out.append("| TestSet | Cases | " + " | ".join(_verdict_text(v) for v in columns) + " |")
+    out.append("|---|---:|" + "---:|" * len(columns))
+    set_counts: dict[str, dict[str, int]] = {}
+    for set_name, defs in sets.items():
+        counts = {v: 0 for v in columns}
+        for d in defs:
+            r = recorded.get(d.id)
+            key = r.verdict if r is not None else NOT_RECORDED
+            counts[key] = counts.get(key, 0) + 1
+        set_counts[set_name] = counts
+        out.append(
+            f"| {set_cell(set_name, defs[0].file)} | {len(defs)} | "
+            + " | ".join(str(counts.get(v, 0)) for v in columns)
+            + " |"
+        )
+    out.append(
+        f"| **Total** | **{totals['cases']}** | "
+        + " | ".join(f"**{totals.get(v, 0)}**" for v in columns)
+        + " |"
+    )
+    out.append("")
+
+    def table(rows: list[tuple[str, Optional[str], str, str]]) -> list[str]:
+        lines = ["| Case | Verdict | Notes |", "|---|---|---|"]
+        for test_id, file, verdict, notes in rows:
+            lines.append(f"| {case_cell(test_id, file)} | {_verdict_text(verdict)} | {md_cell(notes)} |")
+        return lines
+
+    by_order = [
+        (d.id, d.file, recorded[d.id].verdict if d.id in recorded else NOT_RECORDED,
+         recorded[d.id].notes if d.id in recorded else "")
+        for d in definitions
+    ]
+
+    failing = [row for row in by_order if row[2] in FAILING]
+    if failing:
+        out.extend(["## Failed or inconclusive", ""])
+        out.extend(table(failing))
         out.append("")
 
-    noted_ok = [r for r in campaign.results if r.verdict == PASSING and r.notes]
-    if noted_ok:
-        out.extend(["", "## Notes on passing cases", ""])
-        for r in noted_ok:
-            out.append(f"- **{r.id}**")
-            for line in r.notes.splitlines():
-                out.append(f"  {line}")
+    skipped = [row for row in by_order if row[2] in ("NOT_TESTED", NOT_RECORDED)]
+    if skipped:
+        heading = "Not tested or not recorded" if totals[NOT_RECORDED] else "Not tested"
+        out.extend([f"## {heading}", ""])
+        if len(skipped) <= EXPANDED_SKIP_LIMIT:
+            out.extend(table(skipped))
+        else:
+            out.extend(
+                [f"<details><summary>{len(skipped)} cases were not tested or have no result</summary>", ""]
+            )
+            out.extend(table(skipped))
+            out.extend(["", "</details>"])
         out.append("")
 
-    if agg["missing"]:
-        missing = [d.id for d in definitions if d.id not in recorded]
-        out.extend(["", "## Missing results", ""])
-        out.extend(f"- {i}" for i in missing)
+    def_ids = {d.id for d in definitions}
+    orphans = [r for r in campaign.results if r.id not in def_ids]
+    if orphans:
+        out.extend(
+            [
+                "## Results without a definition",
+                "",
+                "These ids are in the campaign but no longer in `test/*.md` "
+                "(renamed or removed since the run).",
+                "",
+            ]
+        )
+        out.extend(table([(r.id, None, r.verdict, r.notes) for r in orphans]))
         out.append("")
+
+    out.extend(["## All results", ""])
+    for set_name, defs in sets.items():
+        counts = set_counts[set_name]
+        summary = f"<b>{set_name}</b> · {_cases(len(defs))} · " + _verdict_breakdown(counts)
+        trouble = any(counts.get(v, 0) for v in (*FAILING, NOT_RECORDED))
+        out.append(f"<details{' open' if trouble else ''}><summary>{summary}</summary>")
+        out.append("")
+        ids = {d.id for d in defs}
+        out.extend(table([row for row in by_order if row[0] in ids]))
+        out.extend(["", "</details>", ""])
 
     return "\n".join(out).rstrip() + "\n"
 
@@ -2383,7 +2608,7 @@ _test_report_complete() {{
     local cur cmd
     cur="${{COMP_WORDS[COMP_CWORD]}}"
     cmd="${{COMP_WORDS[1]}}"
-    local commands="new set show status validate summary render diff list review use current unset next completion campaigns"
+    local commands="new set show status validate summary render publish diff list review use current unset next completion campaigns"
     if [ "$COMP_CWORD" -eq 1 ]; then
         COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
         return 0
@@ -2486,7 +2711,15 @@ def cmd_render(args: argparse.Namespace, ctx: Context) -> int:
     if args.format == "json":
         text = json.dumps(_summary_json(ctx.definitions, campaign), indent=2) + "\n"
     else:
-        text = render_markdown(ctx.definitions, campaign)
+        # Links are relative to where the report ends up: --out's folder, or
+        # the current directory when it goes to stdout.
+        base = Path(args.out).resolve().parent if args.out else Path.cwd()
+        text = render_markdown(
+            ctx.definitions,
+            campaign,
+            tests_href=relative_href(ctx.tests_dir, base),
+            source_href=relative_href(campaign.path, base) if campaign.path else None,
+        )
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -2494,6 +2727,163 @@ def cmd_render(args: argparse.Namespace, ctx: Context) -> int:
         print(f"wrote {out}")
     else:
         sys.stdout.write(text)
+    return 0
+
+
+# ── Published reports ─────────────────────────────────────────────────────────
+#
+# ``publish`` keeps the readable side of the campaigns in the repository, so a
+# run can be read on GitHub without the tool: one report per campaign
+# (``test/campaigns/<name>.md``, next to its YAML), the run index in
+# ``test/README.md`` and the latest run on the repository's front page. All of
+# it is generated; CI runs ``publish --check`` so it cannot drift from the YAML.
+
+REPORT_MARKER = "<!-- Generated by tools/test_report.py"
+INDEX_BLOCK = "campaign-index"
+LATEST_BLOCK = "latest-system-test"
+
+
+def _block_markers(name: str) -> tuple[str, str]:
+    return (
+        f"<!-- BEGIN {name}: generated by `python3 tools/test_report.py publish`; "
+        "edit the campaign YAML, not this block -->",
+        f"<!-- END {name} -->",
+    )
+
+
+def replace_block(text: str, name: str, body: str, path: Path) -> Optional[str]:
+    """Swap the generated block ``name`` in ``text``; None when it has no such block."""
+    begin_re = re.compile(rf"(?m)^<!-- BEGIN {re.escape(name)}\b.*-->$")
+    end_re = re.compile(rf"(?m)^<!-- END {re.escape(name)} -->$")
+    begin, end = begin_re.search(text), end_re.search(text)
+    if begin is None and end is None:
+        return None
+    if begin is None or end is None or end.start() < begin.end():
+        raise TestReportError(f"{path}: unbalanced '{name}' block markers")
+    start_marker, end_marker = _block_markers(name)
+    # Blank lines around the body so GitHub never reads a marker as part of it.
+    return text[: begin.start()] + f"{start_marker}\n\n{body.strip()}\n\n{end_marker}" + text[end.end():]
+
+
+def _campaign_sort_key(campaign: Campaign) -> tuple[str, str]:
+    return (campaign.date, campaign.name)
+
+
+def render_campaign_index(
+    definitions: list[Definition], campaigns: list[Campaign], campaigns_href: str
+) -> str:
+    """The table of runs for ``test/README.md``, newest first."""
+    if not campaigns:
+        return "No campaign has been recorded yet."
+    lines = [
+        "| Run | BoAt | Date | Cases | "
+        + " | ".join(_verdict_text(v) for v in (*VERDICTS, NOT_RECORDED))
+        + " |",
+        "|---|---|---|---:|" + "---:|" * (len(VERDICTS) + 1),
+    ]
+    for campaign in sorted(campaigns, key=_campaign_sort_key, reverse=True):
+        totals = campaign_totals(definitions, campaign)
+        report = f"{campaigns_href}/{campaign.path.stem}.md" if campaign.path else ""
+        name = f"[{campaign.name}]({report})" if report else campaign.name
+        lines.append(
+            f"| {name} | {campaign.product_version or '–'} | {campaign.date or '–'} | "
+            f"{totals['cases']} | "
+            + " | ".join(str(totals.get(v, 0)) for v in (*VERDICTS, NOT_RECORDED))
+            + " |"
+        )
+    return "\n".join(lines)
+
+
+def render_latest_line(
+    definitions: list[Definition], campaign: Campaign, campaigns_href: str, index_href: str
+) -> str:
+    """One line for the repository README about the newest campaign."""
+    totals = campaign_totals(definitions, campaign)
+    rest = {v: totals[v] for v in (*VERDICTS, NOT_RECORDED) if v != "OK"}
+    report = f"{campaigns_href}/{campaign.path.stem}.md" if campaign.path else ""
+    title = f"[{campaign_title(campaign)}]({report})" if report else campaign_title(campaign)
+    return (
+        f"**Latest manual system test:** {title}: "
+        f"{totals['OK']} of {_cases(totals['cases'])} {VERDICT_ICONS['OK']} OK · "
+        + _verdict_breakdown(rest, with_zero=("NOK",))
+        + f" ([all runs]({index_href}))"
+    )
+
+
+def publish_outputs(ctx: Context) -> tuple[dict[Path, str], list[Path]]:
+    """What ``publish`` would write, and which stale generated reports it would delete."""
+    outputs: dict[Path, str] = {}
+    campaigns: list[Campaign] = []
+    for path in sorted(ctx.campaigns_dir.glob("*.yaml")):
+        campaign = load_campaign(path)
+        campaigns.append(campaign)
+        outputs[path.with_suffix(".md")] = render_markdown(
+            ctx.definitions,
+            campaign,
+            tests_href=relative_href(ctx.tests_dir, ctx.campaigns_dir),
+            source_href=path.name,
+        )
+
+    stale = [
+        md
+        for md in sorted(ctx.campaigns_dir.glob("*.md"))
+        if md not in outputs and md.read_text(encoding="utf-8").startswith(REPORT_MARKER)
+    ]
+
+    index_path = ctx.tests_dir / "README.md"
+    if index_path.is_file():
+        text = index_path.read_text(encoding="utf-8")
+        body = render_campaign_index(
+            ctx.definitions, campaigns, relative_href(ctx.campaigns_dir, ctx.tests_dir)
+        )
+        new = replace_block(text, INDEX_BLOCK, body, index_path)
+        if new is not None:
+            outputs[index_path] = new
+
+    # Only the README of the repository the suite belongs to: with --tests-dir
+    # pointing elsewhere, the default --root is still this checkout.
+    readme = ctx.root / "README.md"
+    if campaigns and ctx.tests_dir.parent == ctx.root and readme.is_file():
+        latest = max(campaigns, key=_campaign_sort_key)
+        line = render_latest_line(
+            ctx.definitions,
+            latest,
+            relative_href(ctx.campaigns_dir, ctx.root),
+            relative_href(index_path, ctx.root),
+        )
+        new = replace_block(readme.read_text(encoding="utf-8"), LATEST_BLOCK, line, readme)
+        if new is not None:
+            outputs[readme] = new
+
+    return outputs, stale
+
+
+def cmd_publish(args: argparse.Namespace, ctx: Context) -> int:
+    outputs, stale = publish_outputs(ctx)
+    changed = [
+        path
+        for path, text in outputs.items()
+        if not path.is_file() or path.read_text(encoding="utf-8") != text
+    ]
+    if args.check:
+        for path in changed:
+            print(f"stale: {relative_href(path, Path.cwd())}")
+        for path in stale:
+            print(f"orphaned report (its campaign YAML is gone): {relative_href(path, Path.cwd())}")
+        if changed or stale:
+            print("run 'python3 tools/test_report.py publish' and commit the result")
+            return 1
+        print(f"published reports are up to date ({len(outputs)} files)")
+        return 0
+    for path in changed:
+        # A plain write keeps the file's mode; these are regenerated, not a record.
+        path.write_text(outputs[path], encoding="utf-8")
+        print(f"wrote {relative_href(path, Path.cwd())}")
+    for path in stale:
+        path.unlink()
+        print(f"removed {relative_href(path, Path.cwd())}")
+    if not changed and not stale:
+        print(f"published reports are up to date ({len(outputs)} files)")
     return 0
 
 
@@ -2623,6 +3013,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_render.add_argument("--out", help="write to a file instead of stdout")
     p_render.add_argument("--format", choices=("md", "json"), default="md")
     p_render.set_defaults(func=cmd_render)
+
+    p_publish = sub.add_parser(
+        "publish",
+        help="regenerate the committed reports: test/campaigns/*.md, test/README.md, README.md",
+    )
+    _add_common(p_publish)
+    p_publish.add_argument(
+        "--check",
+        action="store_true",
+        help="write nothing; exit 1 if a published report is out of date (for CI)",
+    )
+    p_publish.set_defaults(func=cmd_publish)
 
     p_diff = sub.add_parser("diff", help="compare two campaigns")
     _add_common(p_diff)
