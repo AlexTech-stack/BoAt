@@ -16,6 +16,8 @@ is one run of that suite, stored as `test/campaigns/<date>-<name>.yaml`, with on
 `verdict` + `notes` per `TC_` id. Each run is its own committed file, so older
 campaigns are never overwritten. `tools/test_report.py` parses the definitions,
 records into the campaign, checks completeness, and renders a sign-off report.
+`publish` keeps a readable copy of every campaign in the repository, so a run can
+be read on GitHub without the tool.
 
 ## Layout
 
@@ -171,15 +173,41 @@ python3 tools/test_report.py validate 2026-11-25-v0.2.0
 # verdict totals + list of NOK/INCONCLUSIVE with the first note line
 python3 tools/test_report.py summary 2026-11-25-v0.2.0
 
-# sign-off report (Markdown by default, or --format json)
-python3 tools/test_report.py render 2026-11-25-v0.2.0 --out reports/signoff-v0.2.0.md
+# regenerate the readable reports from the campaign YAML
+python3 tools/test_report.py publish
 
-git add test/campaigns/2026-11-25-v0.2.0.yaml
+git add test/campaigns/2026-11-25-v0.2.0.yaml test/campaigns/2026-11-25-v0.2.0.md \
+        test/README.md README.md
 git commit -m "test(system): v0.2.0 campaign"
 ```
 
-Commit the campaign file (and the rendered report if you keep it). Do **not**
-commit verdicts into the TestSet `.md` files.
+Commit the campaign file together with what `publish` wrote. Do **not** commit
+verdicts into the TestSet `.md` files.
+
+### Published reports
+
+`publish` writes three things, all generated from the campaign YAML:
+
+| File | What it shows |
+|---|---|
+| `test/campaigns/<name>.md` | the readable report of one campaign, next to its YAML: totals, a table per TestSet, the failed / inconclusive / not-tested cases, and every case with its verdict and notes, each linked to its definition |
+| `test/README.md` (between the `campaign-index` markers) | one row per campaign, newest first |
+| `README.md` (between the `latest-system-test` markers) | one line about the newest campaign on the repository's front page |
+
+Never edit these by hand: change the YAML and run `publish` again. CI runs
+`publish --check` in the `doc-facts-in-sync` job and fails when any of them
+differs from what the YAML produces, so a changed verdict, a new campaign or a
+renamed case has to be republished in the same change. `publish` also deletes a
+generated report whose YAML is gone; a hand-written `.md` in `test/campaigns/`
+is left alone.
+
+The reports are rendered against the *current* definitions. A case added after
+a campaign shows there as ⬜ Not recorded, and an id that no longer exists is
+listed under "Results without a definition", so older reports change when the
+suite does -- that is the honest view of what the run covered.
+
+`render` prints the same report for a single campaign (to stdout or `--out`), for
+a look before you publish; its links are relative to `--out`'s folder.
 
 ## 5. Compare runs
 
@@ -213,15 +241,16 @@ be used, and may be a **name** (`2026-11-25-v0.2.0`, looked up in
 | `status [CAMPAIGN] [--next N]` | progress, per-set breakdown, next unrecorded |
 | `validate [CAMPAIGN] [--allow-partial] [--json]` | completeness/consistency check; exit 1 on errors |
 | `summary [CAMPAIGN] [--json]` | verdict totals + non-OK cases |
-| `render [CAMPAIGN] [--out FILE] [--format md\|json]` | sign-off report |
+| `render [CAMPAIGN] [--out FILE] [--format md\|json]` | one campaign's report, to stdout or a file |
+| `publish [--check]` | regenerate `test/campaigns/*.md`, the index in `test/README.md` and the latest-run line in `README.md`; `--check` writes nothing and exits 1 if any is stale |
 | `diff A B [--fail-on-regression] [--json]` | compare two campaigns |
 | `completion bash\|zsh` | emit a shell completion script |
 
 ## How it parses the suite
 
 - Only ids matching `TC_<Set>_<3 digits>_<name>` are treated as cases, so the
-  placeholder in `Structure.md` is ignored. `Structure.md` and `TestSuite.md` are
-  skipped entirely.
+  placeholder in `Structure.md` is ignored. `Structure.md`, `TestSuite.md` and
+  `README.md` are skipped entirely.
 - Run order comes from `TestSuite.md`'s TestSet table; case order follows the
   file.
 - `TestSuite.md`'s declared per-file counts, total, and cross-cutting tag names
@@ -242,5 +271,8 @@ be used, and may be a **name** (`2026-11-25-v0.2.0`, looked up in
 - **The TUI does not start / garbled screen** — it needs a TTY. Use `--plain`,
   or check `TERM`; the plain fallback is automatic when stdin/stdout is not a
   terminal.
+- **CI fails in `doc-facts-in-sync` with "A system-test report is stale"** —
+  a campaign YAML or a TestSet changed without republishing. Run
+  `python3 tools/test_report.py publish` and commit what it wrote.
 - **PyYAML missing** — `pip install pyyaml` (already a repo dependency via
   `admin_gui/requirements.txt`).

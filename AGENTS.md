@@ -293,7 +293,14 @@ repo -- worth being precise about which one is meant:**
    in `test/campaigns/<date>-<name>.yaml` (one verdict + notes per TestCase),
    produced by an actual human/agent running it against real hardware, not by
    any script. Never update those verdicts programmatically. Workflow:
-   `tools/TEST_REPORT_HOWTO.md`; tool: `tools/test_report.py`.
+   `tools/TEST_REPORT_HOWTO.md`; tool: `tools/test_report.py`. The
+   readable side is generated, not written: `tools/test_report.py publish`
+   renders each campaign into `test/campaigns/<name>.md` (next to its
+   YAML), the run list between the `campaign-index` markers in
+   `test/README.md`, and the "Latest manual system test" line between the
+   `latest-system-test` markers in the root `README.md`. CI's
+   `doc-facts-in-sync` job runs `publish --check` and fails on drift, so
+   never hand-edit those files -- change the YAML and republish.
 3. `boat test run <manifest.json>` (`boat_cli/test.py` +
    `sdk/python/boat/test/`) -- a separate, **automated** CI-style HIL
    suite runner: `EnvironmentConfig` (gateway/buses/DUT/plugins, JSON,

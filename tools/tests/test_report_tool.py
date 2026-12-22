@@ -23,11 +23,14 @@ from test_report import (  # noqa: E402
     ReviewPlain,
     ReviewSession,
     ReviewTUI,
+    case_label,
     load_campaign,
     main,
     markup_kinds,
+    md_cell,
     osc52_sequence,
     parse_definitions,
+    publish_outputs,
     resolve_definition,
     section_offsets,
     validate_campaign,
@@ -255,13 +258,157 @@ def test_render_contains_summary_and_notes(tree, capsys):
         )
         == 0
     )
-    out_file = tree["root"] / "report.md"
+    assert main(_args(tree, "set", "run1", "TC_Alpha_002_two", "OK", "--notes", "fine")) == 0
+    out_file = tree["root"] / "out" / "report.md"
     assert main(_args(tree, "render", "run1", "--out", str(out_file))) == 0
     text = out_file.read_text()
-    assert "# System Test Campaign: run1" in text
-    assert "## Non-OK cases" in text
-    assert "it broke" in text
-    assert "## Missing results" in text
+    assert "# System test: run1" in text
+    assert "**1 of 3 cases ✅ OK** · 1 ❌ NOK · 1 ⬜ Not recorded" in text
+    # Links are relative to --out's folder: the case to its definition, the
+    # page to the YAML it was generated from.
+    assert "[TC_Alpha_001](../test/Alpha.md#tc_alpha_001_one)<br>one | ❌ NOK | it broke |" in text
+    assert "[`run1.yaml`](../campaigns/run1.yaml)" in text
+    assert "## Failed or inconclusive" in text
+    assert "## Not tested or not recorded" in text
+    assert "[TC_Beta_001](../test/Beta.md#tc_beta_001_one)<br>one | ⬜ Not recorded |  |" in text
+    # A TestSet with a failure is unfolded, a clean one is not.
+    assert "<details open><summary><b>Alpha</b> · 2 cases · 1 ✅ OK · 1 ❌ NOK</summary>" in text
+    assert "<details open><summary><b>Beta</b> · 1 case · 1 ⬜ Not recorded</summary>" in text
+    assert "| [Alpha](../test/Alpha.md) | 2 | 1 | 1 | 0 | 0 | 0 |" in text
+
+
+def test_md_cell_keeps_notes_literal_in_a_table_cell():
+    # Pipes would split the cell, <...> would vanish as HTML, * and ~ pairs
+    # would become emphasis/strikethrough.
+    assert md_cell("can|vcan0|8 for own") == "can\\|vcan0\\|8 for own"
+    assert md_cell("uses <gateway binary>") == "uses &lt;gateway binary&gt;"
+    assert md_cell("can.vcan0.* and *x*") == "can.vcan0.\\* and \\*x\\*"
+    assert md_cell("~100 ms then ~200") == "\\~100 ms then \\~200"
+    # Underscores inside words stay readable; only edge ones are escaped.
+    assert md_cell("frame_meta.log, _US wins") == "frame_meta.log, \\_US wins"
+    # Code spans are kept verbatim apart from the pipe.
+    assert md_cell("ran `-R 'A|B'` and `<port>`") == "ran `-R 'A\\|B'` and `<port>`"
+    # Wrapped YAML prose: soft breaks join, paragraphs and list items do not.
+    assert md_cell("one\ntwo\n\nthree") == "one two<br><br>three"
+    assert md_cell("steps:\n- a\n- b") == "steps:<br>- a<br>- b"
+    assert md_cell("") == ""
+
+
+def test_case_label_splits_id_and_title():
+    assert case_label("TC_Gateway_001_start_with_vcan") == ("TC_Gateway_001", "start with vcan")
+    assert case_label("weird-id") == ("weird-id", "")
+
+
+def _publish_tree(tmp_path: Path) -> dict[str, Path]:
+    """A repository layout: README.md at the root, the suite in test/."""
+    tests_dir = tmp_path / "test"
+    campaigns = tests_dir / "campaigns"
+    campaigns.mkdir(parents=True)
+    (tests_dir / "TestSuite.md").write_text(SUITE_MD)
+    (tests_dir / "Alpha.md").write_text(
+        "# Alpha\n\n" + _case("TC_Alpha_001_one", "[Alpha]") + "\n---\n\n"
+        + _case("TC_Alpha_002_two", "[Alpha], [Cross]")
+    )
+    (tests_dir / "Beta.md").write_text("# Beta\n\n" + _case("TC_Beta_001_one", "[Beta]"))
+    block = (
+        "<!-- BEGIN {0}: old marker text -->\nstale\n<!-- END {0} -->\n"
+    )
+    (tests_dir / "README.md").write_text("# System test\n\n" + block.format("campaign-index") + "\ntail\n")
+    (tmp_path / "README.md").write_text("# Repo\n\n" + block.format("latest-system-test") + "\nrest\n")
+    return {"root": tmp_path, "tests": tests_dir, "campaigns": campaigns}
+
+
+def _publish_args(tree: dict[str, Path], *rest: str) -> list[str]:
+    return ["--root", str(tree["root"]), *rest]
+
+
+def test_publish_writes_reports_index_and_latest_line(tmp_path, capsys):
+    tree = _publish_tree(tmp_path)
+    assert main(_publish_args(tree, "new", "2026-01-01-old", "--date", "2026-01-01")) == 0
+    assert main(_publish_args(tree, "new", "2026-02-01-v1", "--date", "2026-02-01",
+                              "--product-version", "1.0.0")) == 0
+    for test_id in ("TC_Alpha_001_one", "TC_Alpha_002_two"):
+        assert main(_publish_args(tree, "set", "2026-02-01-v1", test_id, "OK")) == 0
+    assert main(_publish_args(tree, "set", "2026-02-01-v1", "TC_Beta_001_one", "NOT_TESTED",
+                              "--notes", "no hardware")) == 0
+
+    assert main(_publish_args(tree, "publish", "--check")) == 1
+    assert main(_publish_args(tree, "publish")) == 0
+    assert main(_publish_args(tree, "publish", "--check")) == 0
+
+    report = (tree["campaigns"] / "2026-02-01-v1.md").read_text()
+    assert report.startswith("<!-- Generated by tools/test_report.py from 2026-02-01-v1.yaml.")
+    assert "[TC_Alpha_001](../Alpha.md#tc_alpha_001_one)" in report
+    assert "no hardware" in report
+    assert (tree["campaigns"] / "2026-01-01-old.md").is_file()
+
+    index = (tree["tests"] / "README.md").read_text()
+    assert "stale" not in index and index.endswith("\ntail\n")
+    rows = [line for line in index.splitlines() if line.startswith("| [")]
+    assert rows[0].startswith("| [2026-02-01-v1](campaigns/2026-02-01-v1.md) | 1.0.0 | 2026-02-01 | 3 | 2 | 0 | 0 | 1 | 0 |")
+    assert rows[1].startswith("| [2026-01-01-old](campaigns/2026-01-01-old.md) | – |")
+
+    readme = (tree["root"] / "README.md").read_text()
+    assert (
+        "**Latest manual system test:** [BoAt 1.0.0, run on 2026-02-01]"
+        "(test/campaigns/2026-02-01-v1.md): 2 of 3 cases ✅ OK · 0 ❌ NOK · 1 ⏭️ Not tested "
+        "([all runs](test/README.md))"
+    ) in readme
+    assert readme.endswith("\nrest\n")
+
+    # A changed verdict makes the published pages stale again.
+    assert main(_publish_args(tree, "set", "2026-02-01-v1", "TC_Beta_001_one", "NOK")) == 0
+    capsys.readouterr()
+    assert main(_publish_args(tree, "publish", "--check")) == 1
+    out = capsys.readouterr().out
+    assert "2026-02-01-v1.md" in out and "README.md" in out
+
+
+def test_publish_removes_a_report_whose_campaign_is_gone(tmp_path):
+    tree = _publish_tree(tmp_path)
+    assert main(_publish_args(tree, "new", "gone", "--date", "2026-01-01")) == 0
+    assert main(_publish_args(tree, "publish")) == 0
+    (tree["campaigns"] / "gone.yaml").unlink()
+    hand_written = tree["campaigns"] / "notes.md"
+    hand_written.write_text("# kept: not generated\n")
+
+    assert main(_publish_args(tree, "publish", "--check")) == 1
+    assert main(_publish_args(tree, "publish")) == 0
+    assert not (tree["campaigns"] / "gone.md").exists()
+    assert hand_written.is_file()
+    assert "No campaign has been recorded yet." in (tree["tests"] / "README.md").read_text()
+
+
+def test_publish_leaves_the_repository_readme_alone_for_another_suite(tree):
+    # --tests-dir elsewhere while --root defaults to this checkout: the real
+    # README.md must not be rewritten from a foreign suite's campaigns.
+    assert main(_args(tree, "new", "run1", "--date", "2026-11-25")) == 0
+    ctx_outputs, _stale = publish_outputs(
+        Context(_ROOT, tree["tests"], tree["campaigns"], parse_definitions(tree["tests"]))
+    )
+    assert _ROOT / "README.md" not in ctx_outputs
+    assert set(ctx_outputs) == {tree["campaigns"] / "run1.md"}
+
+
+def test_unbalanced_block_markers_are_an_error(tmp_path, capsys):
+    tree = _publish_tree(tmp_path)
+    (tree["tests"] / "README.md").write_text("<!-- BEGIN campaign-index: x -->\nno end\n")
+    assert main(_publish_args(tree, "publish")) == 2
+    assert "unbalanced 'campaign-index' block markers" in capsys.readouterr().err
+
+
+def test_committed_reports_match_the_campaigns():
+    """The same gate as CI's doc-facts job: published pages equal the YAML."""
+    tests_dir = _ROOT / "test"
+    ctx = Context(_ROOT, tests_dir, tests_dir / "campaigns", parse_definitions(tests_dir))
+    outputs, stale = publish_outputs(ctx)
+    out_of_date = [
+        str(path.relative_to(_ROOT))
+        for path, text in outputs.items()
+        if not path.is_file() or path.read_text(encoding="utf-8") != text
+    ]
+    assert out_of_date == [], "run 'python3 tools/test_report.py publish' and commit the result"
+    assert stale == []
 
 
 def test_diff_classifies_regressions_and_fixes(tree, capsys):

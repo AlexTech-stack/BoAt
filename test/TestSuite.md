@@ -128,6 +128,10 @@ results:
 - `tools/test_report.py` validates that every TestCase has exactly one result and
   renders the status/sign-off summary from definitions + a campaign. Step-by-step
   workflow: [tools/TEST_REPORT_HOWTO.md](../tools/TEST_REPORT_HOWTO.md).
+- `tools/test_report.py publish` generates a readable report next to each campaign
+  (`test/campaigns/<name>.md`), the list of runs in [README.md](README.md) and the
+  latest-run line on the repository's front page. CI fails when they no longer
+  match the YAML, so republish whenever a campaign changes.
 - `test/campaigns/2026-11-24-baseline.yaml` is the imported pre-overhaul state and is
   the reference for the file shape.
 

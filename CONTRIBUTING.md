@@ -91,7 +91,7 @@ Be explicit about which you mean:
 | | What it is |
 |---|---|
 | `ctest` / `pytest` | Tests of the codebase itself. Add these. |
-| `test/*.md` + `test/campaigns/*.yaml` | The **manual**, hand-verified release sign-off record: definitions in `test/*.md`, per-run verdicts in `test/campaigns/*.yaml` (via `tools/test_report.py`). **Never** update verdicts programmatically — they record what a human actually observed. |
+| `test/*.md` + `test/campaigns/*.yaml` | The **manual**, hand-verified release sign-off record: definitions in `test/*.md`, per-run verdicts in `test/campaigns/*.yaml` (via `tools/test_report.py`). **Never** update verdicts programmatically — they record what a human actually observed. The readable reports (`test/campaigns/*.md`, the run list in `test/README.md`, the latest-run line in `README.md`) are generated from the YAML by `tools/test_report.py publish`, and CI fails if they are stale. |
 | `boat test run <manifest>` | An automated CI-style HIL suite runner, driven by an `EnvironmentConfig` + a `ManifestConfig`. |
 
 ## House rules
